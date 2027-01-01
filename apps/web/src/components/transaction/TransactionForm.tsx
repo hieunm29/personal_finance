@@ -14,6 +14,7 @@ import { useWallets } from '../../hooks/useWallets'
 import { useAssets } from '../../hooks/useAssets'
 import { useCreateTransaction, useCreateTransfer, useUpdateTransaction } from '../../hooks/useTransactions'
 import { formatCurrency } from '../../utils/format'
+import { initialRecurrence } from '../../utils/recurrence'
 import TransactionCategoryIcon from './TransactionCategoryIcon'
 import './transaction-form.css'
 
@@ -58,7 +59,7 @@ function todayString(): string {
   return new Date().toLocaleDateString('sv')
 }
 
-function initialFormValues(defaultValues?: ExtendedDefaults, mode: 'create' | 'edit' = 'create'): CreateTransactionInput {
+function initialFormValues(defaultValues?: ExtendedDefaults): CreateTransactionInput {
   return {
     type: defaultValues?.type === 'income' ? 'income' : 'expense',
     amount: defaultValues?.amount ?? 0,
@@ -66,11 +67,7 @@ function initialFormValues(defaultValues?: ExtendedDefaults, mode: 'create' | 'e
     walletId: defaultValues?.walletId ?? '',
     date: defaultValues?.date ?? todayString(),
     note: defaultValues?.note ?? '',
-    isRecurring: defaultValues?.isRecurring ?? false,
-    // Create forms need a valid interval as soon as recurring is enabled. For
-    // edits, leave a missing interval untouched so an existing server value is
-    // not silently replaced with a different schedule.
-    recurrenceInterval: defaultValues?.recurrenceInterval ?? (mode === 'create' ? 'monthly' : undefined),
+    ...initialRecurrence(defaultValues),
   }
 }
 
@@ -292,7 +289,7 @@ function RecurringField({ enabled, interval, setEnabled, setInterval, modal }: {
 
 export default function TransactionForm({ mode, transactionId, defaultValues, onSuccess, onCancel, appearance = 'default', variant = 'default', onSaveAndContinue }: TransactionFormProps) {
   const modal = appearance === 'modal' || appearance === 'redesigned' || variant === 'redesigned'
-  const initialValues = useMemo(() => initialFormValues(defaultValues, mode), [defaultValues, mode])
+  const initialValues = useMemo(() => initialFormValues(defaultValues), [defaultValues])
   const baseResolver = mode === 'create' ? zodResolver(createTransactionSchema) : zodResolver(updateTransactionSchema)
   const resolver: typeof baseResolver = (values, context, options) => values.type === 'transfer'
     ? (transferResolver as unknown as typeof baseResolver)(values, context, options)
@@ -350,15 +347,10 @@ export default function TransactionForm({ mode, transactionId, defaultValues, on
     if (submissionPendingRef.current) return
     submissionPendingRef.current = true
     try {
-      const payload = data.isRecurring && data.recurrenceInterval
-        ? data
-        : data.isRecurring
-          ? { ...data, recurrenceInterval: mode === 'create' ? 'monthly' as const : undefined }
-          : data
-      if (mode === 'edit') await updateMutation.mutateAsync(payload)
+      if (mode === 'edit') await updateMutation.mutateAsync(data)
       else if (data.type === 'transfer') {
         await createTransferMutation.mutateAsync({ fromAccountId: data.walletId, toAccountId: data.toWalletId ?? '', amount: data.amount, date: data.date, note: data.note || undefined })
-      } else await createMutation.mutateAsync(payload)
+      } else await createMutation.mutateAsync(data)
       if (continueAdding && mode === 'create') {
         reset({ ...initialValues, type: data.type, amount: 0, categoryId: '', walletId: '', toWalletId: undefined, date: todayString(), note: '', isRecurring: false, recurrenceInterval: 'monthly' })
         onSaveAndContinue?.()
@@ -388,12 +380,7 @@ export default function TransactionForm({ mode, transactionId, defaultValues, on
       {modal ? <div className="txf-two-column"><WalletField register={register} options={walletOptions} loading={isLoading} error={errors.walletId?.message} modal /><DateField register={register} selectedDate={selectedDate} setDate={setDate} error={errors.date?.message} modal /></div> : <><WalletField register={register} options={walletOptions} loading={isLoading} error={errors.walletId?.message} modal={false} /><DateField register={register} selectedDate={selectedDate} setDate={setDate} error={errors.date?.message} modal={false} /></>}
     </>}
     <NoteField register={register} error={errors.note?.message} modal={modal} />
-    {!isTransfer && <RecurringField enabled={isRecurring} interval={recurrenceInterval} setEnabled={(value) => {
-      setValue('isRecurring', value, { shouldDirty: true, shouldValidate: true })
-      if (value && mode === 'create' && !watch('recurrenceInterval')) {
-        setValue('recurrenceInterval', 'monthly', { shouldDirty: true, shouldValidate: true })
-      }
-    }} setInterval={(value) => setValue('recurrenceInterval', value, { shouldDirty: true, shouldValidate: true })} modal={modal} />}
+    {!isTransfer && <RecurringField enabled={isRecurring} interval={recurrenceInterval} setEnabled={(value) => setValue('isRecurring', value, { shouldDirty: true, shouldValidate: true })} setInterval={(value) => setValue('recurrenceInterval', value, { shouldDirty: true, shouldValidate: true })} modal={modal} />}
     {activeMutation.error && <p className={modal ? 'txf-server-error' : 'text-sm text-red-600'} role="alert">{activeMutation.error.message}</p>}
   </>
   if (!modal) return <form onSubmit={handleSubmit((data) => onSubmit(data))} className="space-y-4">{formBody}<div className="flex gap-3 pt-1"><button type="submit" disabled={isSubmitting || activeMutation.isPending} className="flex-1 rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50">{activeMutation.isPending ? 'Đang lưu...' : 'Lưu giao dịch'}</button>{onCancel && <button type="button" onClick={onCancel} className="rounded-md border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Hủy</button>}</div></form>

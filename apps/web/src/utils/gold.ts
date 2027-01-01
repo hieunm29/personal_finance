@@ -47,3 +47,24 @@ export function parseGoldMetadata(
 
   return null
 }
+
+export function formatGoldPriceInput(raw: string): string {
+  const digits = raw.replace(/\D/g, '')
+  return digits ? Number(digits).toLocaleString('vi-VN') : ''
+}
+
+export function goldPriceToInput(cents: number | null | undefined): string {
+  return cents == null ? '' : formatGoldPriceInput(String(Math.round(cents / 100)))
+}
+
+export function goldPriceUpdate(
+  input: string,
+  saved: number | null | undefined,
+): { goldPricePerLuong?: number; error?: string } {
+  if (input === goldPriceToInput(saved)) return {}
+
+  const amount = Number(input.replace(/\D/g, ''))
+  if (amount <= 0) return { error: 'Giá vàng phải lớn hơn 0' }
+
+  return { goldPricePerLuong: amount * 100 }
+}

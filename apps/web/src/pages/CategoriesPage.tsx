@@ -11,6 +11,7 @@ import {
 import { useCategoryGroups, useDeleteCategoryGroup } from '../hooks/useCategoryGroups'
 import { apiClient } from '../services/apiClient'
 import type { CategoryUsage } from '../utils/deleteCategory'
+import { initialGroupId, nextSelected } from '../utils/categoryEditor'
 import TransactionCategoryIcon from '../components/transaction/TransactionCategoryIcon'
 import CategoryGroupForm from '../components/category/CategoryGroupForm'
 import DeleteCategoryDialog from '../components/category/DeleteCategoryDialog'
@@ -75,7 +76,7 @@ function CategoryEditor({ mode, category, type, defaultGroupId, groups, onClose,
   const [name, setName] = useState('')
   const [color, setColor] = useState(COLOR_PRESET[0])
   const [icon, setIcon] = useState(ICON_PRESET[0])
-  const [groupId, setGroupId] = useState(defaultGroupId ?? groups[0]?.id ?? '')
+  const [groupId, setGroupId] = useState(() => initialGroupId(groups, category, defaultGroupId))
   const [iconSearch, setIconSearch] = useState('')
   const [iconCategory, setIconCategory] = useState('all')
   const isPending = createMutation.isPending || updateMutation.isPending
@@ -86,7 +87,7 @@ function CategoryEditor({ mode, category, type, defaultGroupId, groups, onClose,
     setName(category?.name ?? '')
     setColor(category?.color ?? COLOR_PRESET[0])
     setIcon(category?.icon ?? ICON_PRESET[0])
-    setGroupId(category?.groupId ?? defaultGroupId ?? groups[0]?.id ?? '')
+    setGroupId(initialGroupId(groups, category, defaultGroupId))
     setIconSearch('')
     setIconCategory('all')
   }, [category, defaultGroupId, groups])
@@ -170,10 +171,8 @@ export default function CategoriesPage() {
   const incomeCount = categories.filter((category) => category.type === 'income').length
 
   useEffect(() => {
-    const current = selected && categories.find((category) => category.id === selected.id && category.type === activeTab)
-    if (current) setSelected(current)
-    else setSelected(categories.find((category) => category.type === activeTab && category.isVisible) ?? null)
-  }, [activeTab, categories, selected])
+    setSelected(nextSelected(editorMode, selected, categories, activeTab))
+  }, [activeTab, categories, selected, editorMode])
 
   useEffect(() => {
     if (!mobileEditorOpen) { editorDialogRef.current?.close(); return }

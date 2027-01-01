@@ -200,7 +200,6 @@ export default function TransactionsPage() {
   const [walletMenuOpen, setWalletMenuOpen] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false)
-  const [searchInput, setSearchInput] = useState(() => parseInitialFilters(location.search).search ?? '')
   const [createOpen, setCreateOpen] = useState(location.pathname === '/transactions/new')
   const [editTx, setEditTx] = useState<TransactionWithRelations | null>(null)
   const [deleteTx, setDeleteTx] = useState<TransactionWithRelations | null>(null)
@@ -246,7 +245,6 @@ export default function TransactionsPage() {
     const next = parseInitialFilters(location.search)
     setFilters(next)
     setMonth((next.dateFrom ?? monthRange(monthString()).dateFrom).slice(0, 7))
-    setSearchInput(next.search ?? '')
     setSelectedId(null)
     setMobileDetailOpen(false)
     initialSelectionDone.current = false
@@ -275,16 +273,11 @@ export default function TransactionsPage() {
   }, [transactions])
 
   useEffect(() => {
-    const timer = window.setTimeout(() => updateFilters({ search: searchInput || undefined }), 300)
-    return () => window.clearTimeout(timer)
-  }, [searchInput, updateFilters])
-
-  useEffect(() => {
     if (routeEditId) setEditTx(routeEditData?.data as TransactionWithRelations | null)
   }, [routeEditId, routeEditData?.data])
 
   const setMonthFilter = (nextMonth: string) => { if (!/^\d{4}-\d{2}$/.test(nextMonth)) return; setMonth(nextMonth); updateFilters(monthRange(nextMonth)) }
-  const clearFilters = () => { setSearchInput(''); setFilters(buildDefaultFilters(month)); setShowFilters(false) }
+  const clearFilters = () => { setFilters(buildDefaultFilters(month)); setShowFilters(false) }
   const closeCreate = () => { setCreateOpen(false); if (location.pathname !== '/transactions') navigate(`/transactions${location.search}`, { replace: true }) }
   const closeEdit = () => { setEditTx(null); if (routeEditId) navigate(`/transactions${location.search}`, { replace: true }) }
   const handleDelete = async () => {
@@ -312,7 +305,7 @@ export default function TransactionsPage() {
   const summaryDays = Math.max(Math.round((summaryEnd.getTime() - summaryStart.getTime()) / 86_400_000) + 1, 1)
 
   const chips = [
-    filters.search ? { key: 'search', label: `Tìm: ${filters.search}`, remove: () => setSearchInput('') } : null,
+    filters.search ? { key: 'search', label: `Tìm: ${filters.search}`, remove: () => updateFilters({ search: undefined }) } : null,
     filters.type ? { key: 'type', label: filters.type === 'income' ? 'Thu nhập' : filters.type === 'expense' ? 'Chi tiêu' : 'Chuyển khoản', remove: () => updateFilters({ type: undefined }) } : null,
     filters.categoryId ? { key: 'category', label: categoriesData?.data.find((category) => category.id === filters.categoryId)?.name ?? 'Danh mục', remove: () => updateFilters({ categoryId: undefined }) } : null,
     filters.walletIds ? { key: 'wallet', label: `Ví: ${Array.from(selectedWalletIds).map((id) => options.find((option) => option.id === id)?.name ?? id).join(', ')}`, remove: () => updateFilters({ walletIds: undefined }) } : null,
