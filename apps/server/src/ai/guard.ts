@@ -93,10 +93,26 @@ export function checkReply(reply: string, log: ToolCallRecord[], options: CheckO
   return { action: 'accept' }
 }
 
+/**
+ * Liệt kê những gì tool GHI đã làm thật trong lượt, hoặc null nếu chưa ghi gì. Dùng thay cho các câu
+ * báo lỗi "thử lại / nhắn lại": người dùng làm theo sẽ khiến một khoản bị ghi hai lần.
+ */
+export function describeWrites(log: ToolCallRecord[]): string | null {
+  const writes = log.filter((call) => call.ok && WRITE_TOOLS.has(call.name))
+  if (writes.length === 0) return null
+  // "hoàn tác" chỉ xóa giao dịch/chuyển khoản, nên chỉ gợi ý khi việc cuối cùng là create_*.
+  const undoHint = writes[writes.length - 1].name.startsWith('create_') ? ' Gõ *hoàn tác* nếu sai.' : ''
+  return [
+    'Những việc này đã xong:',
+    ...writes.map((call) => `- ${call.summary ?? call.name}`),
+    `Bạn đừng gửi lại các mục trên nhé; mục nào không có ở đây thì chưa được thực hiện.${undoHint}`,
+  ].join('\n')
+}
+
 /** Sau khi đã thử lại mà vẫn vi phạm: chỉ chặn cứng các câu NÓI ĐÃ GHI/HOÀN TÁC/NHỚ/QUÊN mà không có thật. */
 export function finalizeReply(reply: string, log: ToolCallRecord[]): string {
   const claim = unbackedClaim(reply, log)
-  return claim ? BLOCKED_REPLY[claim] : reply
+  return claim ? describeWrites(log) ?? BLOCKED_REPLY[claim] : reply
 }
 
 /**

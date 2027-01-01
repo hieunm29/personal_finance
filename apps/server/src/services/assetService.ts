@@ -1,6 +1,6 @@
-import { eq, desc, sql } from 'drizzle-orm'
+import { and, eq, desc, or, sql } from 'drizzle-orm'
 import { db } from '../db'
-import { assets, assetHistory, userProfiles } from '../db/schema'
+import { assets, assetHistory, userProfiles, transactions, recurringTemplates } from '../db/schema'
 import type { CreateAssetInput, UpdateAssetInput } from '@pf/shared'
 import type {
   Asset,
@@ -141,7 +141,31 @@ export function deleteAsset(authUserId: string, assetId: string): void {
   if (!asset || asset.userId !== profileId) {
     throw Object.assign(new Error('Asset not found'), { status: 404 })
   }
-  db.delete(assets).where(eq(assets.id, assetId)).run()
+
+  const transactionCount = db.select({ count: sql<number>`count(*)` }).from(transactions)
+    .where(and(
+      eq(transactions.userId, profileId),
+      or(eq(transactions.assetId, assetId), eq(transactions.toAssetId, assetId)),
+    )).get()?.count ?? 0
+  const templatesOfAsset = and(eq(recurringTemplates.userId, profileId), eq(recurringTemplates.assetId, assetId))
+  const recurringCount = db.select({ count: sql<number>`count(*)` }).from(recurringTemplates)
+    .where(and(templatesOfAsset, eq(recurringTemplates.isActive, true))).get()?.count ?? 0
+
+  if (transactionCount > 0 || recurringCount > 0) {
+    const uses: string[] = []
+    if (transactionCount > 0) uses.push(`${transactionCount} giao dịch`)
+    if (recurringCount > 0) uses.push(`${recurringCount} giao dịch định kỳ đang chạy`)
+    throw Object.assign(
+      new Error(`Không thể xóa "${asset.name}" vì còn ${uses.join(' và ')} dùng tài khoản này. Hãy xóa hoặc chuyển chúng sang tài khoản khác trước.`),
+      { status: 409 },
+    )
+  }
+
+  db.transaction((tx) => {
+    // Tới đây chỉ còn mẫu đã dừng; web không có chỗ xóa nó nên xóa cùng tài sản.
+    tx.delete(recurringTemplates).where(and(templatesOfAsset, eq(recurringTemplates.isActive, false))).run()
+    tx.delete(assets).where(eq(assets.id, assetId)).run()
+  })
 }
 
 export function getNetWorth(authUserId: string): NetWorthData {

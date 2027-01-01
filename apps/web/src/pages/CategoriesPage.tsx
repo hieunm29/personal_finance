@@ -10,6 +10,7 @@ import {
 } from '../hooks/useCategories'
 import { useCategoryGroups, useDeleteCategoryGroup } from '../hooks/useCategoryGroups'
 import { apiClient } from '../services/apiClient'
+import type { CategoryUsage } from '../utils/deleteCategory'
 import TransactionCategoryIcon from '../components/transaction/TransactionCategoryIcon'
 import CategoryGroupForm from '../components/category/CategoryGroupForm'
 import DeleteCategoryDialog from '../components/category/DeleteCategoryDialog'
@@ -151,7 +152,8 @@ export default function CategoriesPage() {
   const [createGroupOpen, setCreateGroupOpen] = useState(false)
   const [editGroup, setEditGroup] = useState<CategoryGroup | null>(null)
   const [deleteCategory, setDeleteCategory] = useState<CategoryWithGroup | null>(null)
-  const [deleteCount, setDeleteCount] = useState(0)
+  const [deleteUsage, setDeleteUsage] = useState<CategoryUsage | null>(null)
+  const [deleteError, setDeleteError] = useState('')
   const [error, setError] = useState('')
   const editorDialogRef = useRef<HTMLDialogElement>(null)
 
@@ -183,18 +185,29 @@ export default function CategoriesPage() {
   const openCategory = (category: CategoryWithGroup) => { setSelected(category); setEditorMode('edit'); setMobileEditorOpen(true) }
   const openCreate = (groupId?: string) => { setSelected(null); setEditorMode('create'); setCreateGroupId(groupId ?? groups[0]?.id); setMobileEditorOpen(true) }
 
+  const fetchUsage = async (id: string) => (await apiClient<{ data: CategoryUsage }>(`/categories/${id}/usage`)).data
+
   const openDelete = async (category: CategoryWithGroup) => {
+    setError(''); setDeleteError('')
+    // The editor is a modal <dialog>: close it first, otherwise everything outside it is inert.
+    setMobileEditorOpen(false)
     try {
-      const response = await apiClient<{ meta?: { total?: number } }>(`/transactions?categoryId=${category.id}&limit=1`)
-      setDeleteCount(response.meta?.total ?? 0)
+      setDeleteUsage(await fetchUsage(category.id))
       setDeleteCategory(category)
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không thể kiểm tra giao dịch') }
   }
 
   const confirmDelete = async (replacementCategoryId?: string) => {
     if (!deleteCategory) return
-    await deleteCategoryMutation.mutateAsync({ id: deleteCategory.id, replacementCategoryId })
-    setDeleteCategory(null); setSelected(null); setMobileEditorOpen(false)
+    setDeleteError('')
+    try {
+      await deleteCategoryMutation.mutateAsync({ id: deleteCategory.id, replacementCategoryId })
+      setDeleteCategory(null); setSelected(null); setMobileEditorOpen(false)
+    } catch (cause) {
+      setDeleteError(cause instanceof Error ? cause.message : 'Không thể xóa danh mục')
+      // Usage may have changed since the dialog opened; reload so the replacement picker can appear.
+      try { setDeleteUsage(await fetchUsage(deleteCategory.id)) } catch { /* keep the previous usage */ }
+    }
   }
 
   const handleDeleteGroup = async (group: CategoryGroup) => {
@@ -215,6 +228,6 @@ export default function CategoriesPage() {
     {mobileEditorOpen && <dialog ref={editorDialogRef} className="cat-editor-dialog" onCancel={(event) => { event.preventDefault(); setMobileEditorOpen(false) }} onClose={() => setMobileEditorOpen(false)}><CategoryEditor mode={editorMode} category={selected} type={activeTab} defaultGroupId={createGroupId} groups={groups} onClose={() => setMobileEditorOpen(false)} onSaved={(category) => { if (category) setSelected(category); setEditorMode('edit'); setMobileEditorOpen(false) }} onDelete={(category) => void openDelete(category)} /></dialog>}
     {createGroupOpen && <Modal title="Tạo nhóm mới" onClose={() => setCreateGroupOpen(false)}><CategoryGroupForm mode="create" defaultType={activeTab} onClose={() => setCreateGroupOpen(false)} /></Modal>}
     {editGroup && <Modal title="Sửa nhóm" onClose={() => setEditGroup(null)}><CategoryGroupForm mode="edit" defaultValues={editGroup} onClose={() => setEditGroup(null)} /><button type="button" className="cat-modal-delete" disabled={deleteGroupMutation.isPending} onClick={() => { void handleDeleteGroup(editGroup); setEditGroup(null) }}>Xóa nhóm</button></Modal>}
-    {deleteCategory && <Modal title="Xóa danh mục" onClose={() => setDeleteCategory(null)}><DeleteCategoryDialog category={deleteCategory} transactionCount={deleteCount} allCategories={categories} onConfirm={confirmDelete} onCancel={() => setDeleteCategory(null)} isPending={deleteCategoryMutation.isPending} /></Modal>}
+    {deleteCategory && deleteUsage && <Modal title="Xóa danh mục" onClose={() => { if (!deleteCategoryMutation.isPending) setDeleteCategory(null) }}><DeleteCategoryDialog category={deleteCategory} usage={deleteUsage} error={deleteError} allCategories={categories} onConfirm={confirmDelete} onCancel={() => setDeleteCategory(null)} isPending={deleteCategoryMutation.isPending} /></Modal>}
   </div>
 }

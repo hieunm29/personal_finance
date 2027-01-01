@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { QUERY_KEYS, type CategoryType } from '@pf/shared'
 import type { CategoryWithGroup, CreateCategoryInput, UpdateCategoryInput } from '@pf/shared'
 import { apiClient } from '../services/apiClient'
+import type { CategoryUsage } from '../utils/deleteCategory'
 
 export function useCategories(type?: CategoryType, showHidden?: boolean) {
   return useQuery({
@@ -62,6 +63,9 @@ export function useDeleteCategory() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.categories })
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.transactions })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.budgets })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.dashboard })
+      queryClient.invalidateQueries({ queryKey: ['reports'] })
     },
   })
 }
@@ -81,6 +85,6 @@ export function useCategoryUsage(id: string | null) {
   return useQuery({
     queryKey: [...QUERY_KEYS.categories, 'usage', id],
     enabled: Boolean(id),
-    queryFn: () => apiClient<{ data: { transactionCount: number; totalAmount: number } }>(`/categories/${id}/usage`),
+    queryFn: () => apiClient<{ data: CategoryUsage }>(`/categories/${id}/usage`),
   })
 }

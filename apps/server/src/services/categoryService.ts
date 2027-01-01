@@ -1,6 +1,6 @@
 import { eq, and, sql, max, inArray, ne } from 'drizzle-orm'
 import { db } from '../db'
-import { categories, categoryGroups, userProfiles, transactions } from '../db/schema'
+import { categories, categoryGroups, userProfiles, transactions, recurringTemplates, budgets, categoryBudgets } from '../db/schema'
 import type {
   CreateCategoryInput,
   UpdateCategoryInput,
@@ -296,7 +296,30 @@ export function getCategoryUsage(authUserId: string, id: string) {
     totalAmount: sql<number>`coalesce(sum(${transactions.amount}), 0)`,
   }).from(transactions)
     .where(and(eq(transactions.userId, profileId), eq(transactions.categoryId, id))).get()
-  return { transactionCount: result?.transactionCount ?? 0, totalAmount: result?.totalAmount ?? 0 }
+  const budgetMonths = db.select({ count: sql<number>`count(distinct ${budgets.month})` })
+    .from(categoryBudgets)
+    .innerJoin(budgets, eq(categoryBudgets.budgetId, budgets.id))
+    .where(and(eq(budgets.userId, profileId), eq(categoryBudgets.categoryId, id))).get()
+  return {
+    transactionCount: result?.transactionCount ?? 0,
+    totalAmount: result?.totalAmount ?? 0,
+    recurringCount: getRunningTemplateCount(profileId, id),
+    budgetMonthCount: budgetMonths?.count ?? 0,
+  }
+}
+
+// Mẫu đã dừng không tính: web không có chỗ xem/xóa nó, nên không được để nó chặn việc xóa danh mục.
+function getRunningTemplateCount(profileId: string, categoryId: string): number {
+  const result = db
+    .select({ count: sql<number>`count(*)` })
+    .from(recurringTemplates)
+    .where(and(
+      eq(recurringTemplates.userId, profileId),
+      eq(recurringTemplates.categoryId, categoryId),
+      eq(recurringTemplates.isActive, true),
+    ))
+    .get()
+  return result?.count ?? 0
 }
 
 export function getTransactionCountByCategory(authUserId: string, categoryId: string): number {
@@ -324,10 +347,17 @@ export function deleteCategory(
     .get()
   if (!category) throw Object.assign(new Error('Category not found'), { status: 404 })
   if (category.isDefault) throw Object.assign(new Error('Không thể xóa danh mục mặc định'), { status: 400 })
+  if (replacementCategoryId === id) {
+    throw Object.assign(new Error('Danh mục thay thế phải khác danh mục đang xóa'), { status: 400 })
+  }
 
-  const count = getTransactionCountByCategory(authUserId, id)
-  if (count > 0 && !replacementCategoryId) {
-    throw Object.assign(new Error('Danh mục này có giao dịch. Vui lòng chọn danh mục thay thế'), { status: 400 })
+  const transactionCount = getTransactionCountByCategory(authUserId, id)
+  const recurringCount = getRunningTemplateCount(profileId, id)
+  if ((transactionCount > 0 || recurringCount > 0) && !replacementCategoryId) {
+    const uses: string[] = []
+    if (transactionCount > 0) uses.push(`${transactionCount} giao dịch`)
+    if (recurringCount > 0) uses.push(`${recurringCount} giao dịch định kỳ đang chạy`)
+    throw Object.assign(new Error(`Danh mục này đang được dùng trong ${uses.join(' và ')}. Vui lòng chọn danh mục thay thế`), { status: 400 })
   }
 
   if (replacementCategoryId) {
@@ -339,13 +369,51 @@ export function deleteCategory(
       .get()
     if (!replacement) throw Object.assign(new Error('Replacement category not found'), { status: 404 })
     if (replacement.type !== category.type) throw Object.assign(new Error('Danh mục thay thế phải cùng loại giao dịch'), { status: 400 })
-
-    // Re-assign transactions
-    db.update(transactions)
-      .set({ categoryId: replacementCategoryId })
-      .where(eq(transactions.categoryId, id))
-      .run()
   }
 
-  db.delete(categories).where(eq(categories.id, id)).run()
+  db.transaction((tx) => {
+    const templatesOfCategory = and(eq(recurringTemplates.userId, profileId), eq(recurringTemplates.categoryId, id))
+    if (replacementCategoryId) {
+      // Re-assign transactions and recurring templates (kể cả mẫu đã dừng)
+      tx.update(transactions)
+        .set({ categoryId: replacementCategoryId })
+        .where(and(eq(transactions.userId, profileId), eq(transactions.categoryId, id)))
+        .run()
+      tx.update(recurringTemplates).set({ categoryId: replacementCategoryId }).where(templatesOfCategory).run()
+    } else {
+      // Tới đây chỉ còn mẫu đã dừng.
+      tx.delete(recurringTemplates).where(and(templatesOfCategory, eq(recurringTemplates.isActive, false))).run()
+    }
+
+    // Hạn mức đi theo giao dịch: tổng đã phân bổ mỗi tháng không đổi.
+    const limits = tx
+      .select({ id: categoryBudgets.id, budgetId: categoryBudgets.budgetId, limitAmount: categoryBudgets.limitAmount })
+      .from(categoryBudgets)
+      .innerJoin(budgets, eq(categoryBudgets.budgetId, budgets.id))
+      .where(and(eq(budgets.userId, profileId), eq(categoryBudgets.categoryId, id)))
+      .all()
+    for (const limit of limits) {
+      if (!replacementCategoryId) {
+        tx.delete(categoryBudgets).where(eq(categoryBudgets.id, limit.id)).run()
+        continue
+      }
+      // Không dùng onConflictDoUpdate: index unique (budget_id, category_id) không có trong migration.
+      const existing = tx
+        .select({ id: categoryBudgets.id })
+        .from(categoryBudgets)
+        .where(and(eq(categoryBudgets.budgetId, limit.budgetId), eq(categoryBudgets.categoryId, replacementCategoryId)))
+        .get()
+      if (existing) {
+        tx.update(categoryBudgets)
+          .set({ limitAmount: sql`${categoryBudgets.limitAmount} + ${limit.limitAmount}` })
+          .where(eq(categoryBudgets.id, existing.id))
+          .run()
+        tx.delete(categoryBudgets).where(eq(categoryBudgets.id, limit.id)).run()
+      } else {
+        tx.update(categoryBudgets).set({ categoryId: replacementCategoryId }).where(eq(categoryBudgets.id, limit.id)).run()
+      }
+    }
+
+    tx.delete(categories).where(and(eq(categories.id, id), eq(categories.userId, profileId))).run()
+  })
 }
