@@ -61,14 +61,12 @@ function safeEqual(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right)
 }
 
-/** Trả true nếu message_id này CHƯA từng xử lý (và đánh dấu đã xử lý). */
+const STORAGE_ERROR_TEXT = 'Hệ thống đang gặp lỗi nên mình chưa xử lý được tin vừa rồi. Bạn gửi lại sau ít phút giúp mình nhé.'
+
+/** Trả true nếu message_id này CHƯA từng xử lý (và đánh dấu đã xử lý). Lỗi DB được ném ra. */
 function markProcessed(messageId: string): boolean {
-  try {
-    db.insert(zaloProcessedMessages).values({ messageId }).run()
-    return true
-  } catch {
-    return false // trùng khóa chính → Zalo gửi lại webhook cũ
-  }
+  // Trùng khóa chính (Zalo gửi lại webhook cũ) thì không chèn gì và không trả về dòng nào.
+  return db.insert(zaloProcessedMessages).values({ messageId }).onConflictDoNothing().returning().get() !== undefined
 }
 
 export function createZaloWebhook(overrides: Partial<ZaloWebhookDeps> = {}) {
@@ -158,7 +156,14 @@ export function createZaloWebhook(overrides: Partial<ZaloWebhookDeps> = {}) {
     if (!message || !zaloUserId || !chatId || message.from?.is_bot) return c.json({ ok: true })
 
     // 2. Chống trùng: Zalo có thể gửi lại cùng 1 tin nếu lần trước phản hồi chậm.
-    if (message.message_id && !markProcessed(message.message_id)) return c.json({ ok: true, duplicate: true })
+    try {
+      if (message.message_id && !markProcessed(message.message_id)) return c.json({ ok: true, duplicate: true })
+    } catch (error) {
+      // Không chống trùng được thì không xử lý. Vẫn trả 200 để chỉ người dùng gửi lại, tránh ghi hai lần.
+      console.error('[zalo] lỗi chống trùng tin nhắn', error)
+      enqueue(zaloUserId, () => deps.sendMessage(chatId, STORAGE_ERROR_TEXT))
+      return c.json({ ok: true })
+    }
 
     // 3. Xử lý NỀN rồi trả 200 ngay — gọi AI mất vài giây, không để Zalo phải chờ.
     if (update?.event_name === 'message.text.received' && message.text) {

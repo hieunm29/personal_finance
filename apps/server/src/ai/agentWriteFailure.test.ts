@@ -174,6 +174,17 @@ async function runChild() {
   // Lượt bình thường không đổi: trả nguyên câu của model.
   assert.equal(await ask('cà phê 45k', [callTools(coffee), say('Đã ghi: chi 45.000đ – Ăn uống.')]), 'Đã ghi: chi 45.000đ – Ăn uống.')
 
+  // ─── 7. B17: chuyển tiền cho người khác đã ghi là khoản chi thì không hỏi lại model, không ghi lần hai ───
+  const gift: [string, unknown] = ['create_transaction', { type: 'expense', amountVnd: 2_000_000, categoryId: food, note: 'Cho mẹ' }]
+  assert.equal(await ask('chuyển cho mẹ 2 củ', [callTools(gift), say('Đã chuyển 2.000.000đ cho mẹ.')]), 'Đã chuyển 2.000.000đ cho mẹ.')
+  assert.equal(txCount(), 7)
+  // Câu không đối chiếu được: lời nhắc gửi cho model nêu khoản đã ghi, không bảo ghi thêm.
+  assert.equal(await ask('nộp học phí 2 củ', [callTools(gift), say('Đã nộp 2.000.000đ học phí.'), say('Đã ghi: chi 2.000.000đ – Ăn uống.')]), 'Đã ghi: chi 2.000.000đ – Ăn uống.')
+  const nudge = requests.at(-1).messages.at(-1).content
+  assert.match(JSON.stringify(nudge), /Chi 2\.000\.000đ - Ăn uống/)
+  assert.doesNotMatch(JSON.stringify(nudge), /ngay bây giờ/)
+  assert.equal(txCount(), 8)
+
   console.log(JSON.stringify({ ok: true }))
   mock.stop(true)
   sqlite.close()
@@ -197,7 +208,7 @@ else {
 
     test('a blocked claim does not hide a write that did succeed', () => {
       const log = [{ name: 'create_transaction', ok: true, refId: 'tx-1', summary: 'Đã ghi: Chi 2.000.000đ - Quà tặng' }]
-      const reply = finalizeReply('Đã chuyển 2.000.000đ cho mẹ.', log)
+      const reply = finalizeReply('Đã rút 2.000.000đ về tiền mặt.', log)
       expect(reply).toContain('Chi 2.000.000đ - Quà tặng')
       expect(reply).not.toMatch(/nhắn lại|gửi lại giúp/i)
       // Không có gì được ghi thì vẫn chặn như cũ.

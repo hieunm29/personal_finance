@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { zValidator } from '@hono/zod-validator'
+import { zValidator } from '../middleware/validate'
 import { createAssetSchema, updateAssetSchema } from '@pf/shared'
 import {
   getAssets,

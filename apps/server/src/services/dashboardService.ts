@@ -1,6 +1,6 @@
 import { eq, and, gte, lte, sql, desc } from 'drizzle-orm'
 import { db } from '../db'
-import { transactions, wallets, categories, userProfiles } from '../db/schema'
+import { transactions, categories, userProfiles } from '../db/schema'
 import type {
   DashboardData,
   TopExpenseCategory,
@@ -11,6 +11,7 @@ import type {
 import { getBudgetProgress, getSafeToSpend } from './budgetService'
 import { vnClock } from '../lib/vnTime'
 import { getNetWorth } from './assetService'
+import { getRecentTransactions } from './transactionService'
 
 function getProfileId(authUserId: string): string {
   const p = db.select({ id: userProfiles.id }).from(userProfiles)
@@ -66,51 +67,6 @@ export function getDashboardData(authUserId: string, month: string): DashboardDa
       return null
     }
   })()
-
-  // Recent 5 transactions
-  const recentRows = db.select({
-    id: transactions.id,
-    userId: transactions.userId,
-    type: transactions.type,
-    amount: transactions.amount,
-    categoryId: transactions.categoryId,
-    walletId: transactions.walletId,
-    toWalletId: transactions.toWalletId,
-    date: transactions.date,
-    note: transactions.note,
-    isRecurring: transactions.isRecurring,
-    createdAt: transactions.createdAt,
-    updatedAt: transactions.updatedAt,
-    category: {
-      id: categories.id,
-      userId: categories.userId,
-      groupId: categories.groupId,
-      name: categories.name,
-      type: categories.type,
-      icon: categories.icon,
-      color: categories.color,
-      isVisible: categories.isVisible,
-      isDefault: categories.isDefault,
-      sortOrder: categories.sortOrder,
-      createdAt: categories.createdAt,
-    },
-    wallet: {
-      id: wallets.id,
-      userId: wallets.userId,
-      name: wallets.name,
-      type: wallets.type,
-      initialBalance: wallets.initialBalance,
-      isDefault: wallets.isDefault,
-      createdAt: wallets.createdAt,
-      updatedAt: wallets.updatedAt,
-    },
-  })
-  .from(transactions)
-  .leftJoin(categories, eq(transactions.categoryId, categories.id))
-  .leftJoin(wallets, eq(transactions.walletId, wallets.id))
-  .where(eq(transactions.userId, profileId))
-  .orderBy(desc(transactions.date), desc(transactions.createdAt))
-  .limit(5).all()
 
   // Top 5 expense categories this month
   const catRows = db.select({
@@ -179,7 +135,7 @@ export function getDashboardData(authUserId: string, month: string): DashboardDa
     prevMonthExpense,
     totalAssets: getDashboardTotalAssets(netWorthData),
     netWorth: netWorthData?.netWorth ?? null,
-    recentTransactions: recentRows as unknown as TransactionWithRelations[],
+    recentTransactions: getRecentTransactions(authUserId, 5) as unknown as TransactionWithRelations[],
     topExpenseCategories,
     monthlyChart,
     budgetProgress: (() => {

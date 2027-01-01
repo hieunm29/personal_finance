@@ -182,13 +182,15 @@ export const updateWalletSchema = createWalletSchema.partial()
 // ═══════════════════════════════════════════════════════════
 // Budget schemas
 // ═══════════════════════════════════════════════════════════
+export const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Tháng không hợp lệ, cần dạng YYYY-MM')
+
 export const categoryBudgetItemSchema = z.object({
   categoryId: z.string().uuid(),
   limitAmount: z.number().int().positive(),
 })
 
 export const createBudgetSchema = z.object({
-  month: z.string().regex(/^\d{4}-\d{2}$/, 'Định dạng tháng: YYYY-MM'),
+  month: monthSchema,
   totalLimit: z.number().int().positive('Ngân sách phải lớn hơn 0'),
   categories: z.array(categoryBudgetItemSchema).optional(),
 })
@@ -199,11 +201,11 @@ export const updateBudgetSchema = z.object({
 })
 
 export const copyPreviousBudgetSchema = z.object({
-  targetMonth: z.string().regex(/^\d{4}-\d{2}$/, 'Định dạng tháng: YYYY-MM'),
+  targetMonth: monthSchema,
 })
 
 export const budgetFilterSchema = z.object({
-  month: z.string().regex(/^\d{4}-\d{2}$/, 'Định dạng tháng: YYYY-MM'),
+  month: monthSchema,
 })
 
 export type UpdateBudgetInput = z.infer<typeof updateBudgetSchema>

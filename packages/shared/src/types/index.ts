@@ -180,6 +180,7 @@ export interface BudgetOverview {
   daysRemaining: number
   dailyAllowance: number
   averageDailySpend: number
+  averageMonthlySpend: number // cents: tổng chi 3 tháng ngay trước tháng đang xem, chia 3
   projectedTotal: number
   projectedOverage: number
   status: 'on_track' | 'warning' | 'over'

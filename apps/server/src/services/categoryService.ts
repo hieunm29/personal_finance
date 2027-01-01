@@ -19,6 +19,16 @@ function getProfileId(authUserId: string): string {
   return profile.id
 }
 
+/** So bằng chữ thường và NFC trong JS: `lower()` của SQLite chỉ đổi được ASCII. */
+function assertUniqueName(groupId: string, name: string, exceptId?: string) {
+  const key = (value: string) => value.normalize('NFC').toLocaleLowerCase('vi')
+  const wanted = key(name)
+  const duplicate = db.select({ id: categories.id, name: categories.name }).from(categories)
+    .where(eq(categories.groupId, groupId)).all()
+    .some((row) => row.id !== exceptId && key(row.name) === wanted)
+  if (duplicate) throw Object.assign(new Error('Tên danh mục đã tồn tại trong nhóm này'), { status: 409 })
+}
+
 // ─── Category Groups ────────────────────────────────────────
 
 export function getCategoryGroups(authUserId: string, type?: 'income' | 'expense') {
@@ -78,7 +88,7 @@ export function updateCategoryGroup(authUserId: string, id: string, data: Update
   if (data.name !== undefined) updateData.name = data.name
   if (data.color !== undefined) updateData.color = data.color
 
-  db.update(categoryGroups).set(updateData).where(eq(categoryGroups.id, id)).run()
+  if (Object.keys(updateData).length > 0) db.update(categoryGroups).set(updateData).where(eq(categoryGroups.id, id)).run()
 
   return db
     .select()
@@ -202,20 +212,15 @@ export function createCategory(authUserId: string, data: CreateCategoryInput) {
   if (!group) throw Object.assign(new Error('Category group not found'), { status: 404 })
   if (group.type !== data.type) throw Object.assign(new Error('Loại danh mục phải khớp với nhóm'), { status: 400 })
 
-  // Unique name check (case-insensitive) within group
-  const existing = db
-    .select({ id: categories.id })
-    .from(categories)
-    .where(and(eq(categories.groupId, data.groupId), sql`lower(${categories.name}) = lower(${data.name})`))
-    .get()
-  if (existing) throw Object.assign(new Error('Tên danh mục đã tồn tại trong nhóm này'), { status: 409 })
+  const name = data.name.normalize('NFC')
+  assertUniqueName(data.groupId, name)
 
   const id = crypto.randomUUID()
   db.insert(categories).values({
     id,
     userId: profileId,
     groupId: data.groupId,
-    name: data.name,
+    name,
     type: data.type,
     icon: data.icon ?? null,
     color: data.color ?? null,
@@ -236,22 +241,16 @@ export function updateCategory(authUserId: string, id: string, data: UpdateCateg
     .get()
   if (!category) throw Object.assign(new Error('Category not found'), { status: 404 })
 
-  if (data.name !== undefined) {
-    const duplicate = db.select({ id: categories.id }).from(categories).where(and(
-      eq(categories.userId, profileId),
-      eq(categories.groupId, category.groupId),
-      sql`lower(${categories.name}) = lower(${data.name})`,
-      sql`${categories.id} <> ${id}`,
-    )).get()
-    if (duplicate) throw Object.assign(new Error('Tên danh mục đã tồn tại trong nhóm này'), { status: 409 })
-  }
+  const name = data.name?.normalize('NFC')
+  // Chỉ kiểm tra khi tên thật sự đổi, để hai danh mục đã trùng từ trước vẫn đổi được màu và biểu tượng.
+  if (name !== undefined && name !== category.name.normalize('NFC')) assertUniqueName(category.groupId, name, id)
 
   const updateData: Record<string, unknown> = {}
-  if (data.name !== undefined) updateData.name = data.name
+  if (name !== undefined) updateData.name = name
   if (data.icon !== undefined) updateData.icon = data.icon
   if (data.color !== undefined) updateData.color = data.color
 
-  db.update(categories).set(updateData).where(eq(categories.id, id)).run()
+  if (Object.keys(updateData).length > 0) db.update(categories).set(updateData).where(eq(categories.id, id)).run()
 
   return getCategoryWithGroup(id)!
 }

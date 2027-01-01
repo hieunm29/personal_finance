@@ -106,6 +106,10 @@ function matchesSearch(row: SearchableTransaction, search?: string): boolean {
     .some((value) => value?.toLocaleLowerCase().includes(needle))
 }
 
+export function getRecentTransactions(authUserId: string, limit: number) {
+  return buildTransactionQuery(getProfileId(authUserId), {}).limit(limit).all()
+}
+
 function getFilteredRows(authUserId: string, filters: TransactionQueryFilter) {
   const profileId = getProfileId(authUserId)
   const rows = buildTransactionQuery(profileId, filters).all()
@@ -334,7 +338,8 @@ export function exportTransactions(authUserId: string, filters: TransactionAnaly
     ['date', 'type', 'category', 'amount', 'wallet', 'note'].map(csvCell).join(','),
     ...rows.map((row) => [row.date, row.type, row.category?.name ?? 'Không phân loại', row.amount / 100, row.toAsset ? `${row.asset?.name ?? ''} → ${row.toAsset.name}` : row.wallet?.name ?? row.asset?.name ?? '', row.note].map(csvCell).join(',')),
   ]
-  return lines.join('\r\n') + '\r\n'
+  // BOM để Excel đọc đúng tiếng Việt.
+  return '\uFEFF' + lines.join('\r\n') + '\r\n'
 }
 
 export function updateTransaction(authUserId: string, id: string, data: UpdateTransactionInput) {

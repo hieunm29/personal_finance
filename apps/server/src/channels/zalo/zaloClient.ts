@@ -3,6 +3,8 @@
  * Tài liệu: https://bot.zapps.me/docs — URL dạng https://bot-api.zaloplatforms.com/bot<TOKEN>/<method>
  */
 const MAX_TEXT_LENGTH = 2000 // giới hạn của sendMessage
+/** Zalo treo thì phải bỏ cuộc, nếu không hàng đợi của người gửi bị kẹt. */
+const API_TIMEOUT_MS = 15_000
 
 function apiUrl(method: string): string {
   const token = process.env.ZALO_BOT_TOKEN
@@ -16,6 +18,7 @@ async function callApi<T = unknown>(method: string, body: Record<string, unknown
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
   })
   const data = (await response.json().catch(() => null)) as { ok?: boolean; result?: T; description?: string } | null
   if (!response.ok || !data?.ok) {

@@ -124,7 +124,7 @@ export function updateRecurring(authUserId: string, id: string, data: UpdateRecu
   const resumed = data.isActive === true && !existing.isActive
   const intervalChanged = interval !== undefined && interval !== existing.interval
   if (resumed || intervalChanged) updates.lastGeneratedDate = skipPastOccurrences(existing.lastGeneratedDate)
-  db.update(recurringTemplates).set(updates).where(eq(recurringTemplates.id, id)).run()
+  if (Object.keys(updates).length > 0) db.update(recurringTemplates).set(updates).where(eq(recurringTemplates.id, id)).run()
   return getRecurringById(authUserId, id)
 }
 

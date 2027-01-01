@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { QUERY_KEYS, type CategoryType } from '@pf/shared'
 import type { CategoryWithGroup, CreateCategoryInput, UpdateCategoryInput } from '@pf/shared'
 import { apiClient } from '../services/apiClient'
+import { invalidateCategoryData } from '../utils/invalidate'
 import type { CategoryUsage } from '../utils/deleteCategory'
 
 export function useCategories(type?: CategoryType, showHidden?: boolean) {
@@ -22,10 +23,7 @@ export function useCreateCategory() {
   return useMutation({
     mutationFn: (data: CreateCategoryInput) =>
       apiClient<{ data: CategoryWithGroup }>('/categories', { method: 'POST', body: data }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.categories })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.transactions })
-    },
+    onSuccess: () => invalidateCategoryData(queryClient),
   })
 }
 
@@ -34,10 +32,7 @@ export function useUpdateCategory(id: string) {
   return useMutation({
     mutationFn: (data: UpdateCategoryInput) =>
       apiClient<{ data: CategoryWithGroup }>(`/categories/${id}`, { method: 'PUT', body: data }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.categories })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.transactions })
-    },
+    onSuccess: () => invalidateCategoryData(queryClient),
   })
 }
 
@@ -46,10 +41,7 @@ export function useToggleCategoryVisibility() {
   return useMutation({
     mutationFn: (id: string) =>
       apiClient<{ data: CategoryWithGroup }>(`/categories/${id}/visibility`, { method: 'PATCH' }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.categories })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.transactions })
-    },
+    onSuccess: () => invalidateCategoryData(queryClient),
   })
 }
 
@@ -60,13 +52,7 @@ export function useDeleteCategory() {
       const qs = replacementCategoryId ? `?replacementCategoryId=${replacementCategoryId}` : ''
       return apiClient<null>(`/categories/${id}${qs}`, { method: 'DELETE' })
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.categories })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.transactions })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.budgets })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.dashboard })
-      queryClient.invalidateQueries({ queryKey: ['reports'] })
-    },
+    onSuccess: () => invalidateCategoryData(queryClient),
   })
 }
 
@@ -75,9 +61,7 @@ export function useReorderCategories() {
   return useMutation({
     mutationFn: (items: Array<{ id: string; sortOrder: number }>) =>
       apiClient<null>('/categories/order', { method: 'PATCH', body: { items } }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.categories })
-    },
+    onSuccess: () => invalidateCategoryData(queryClient),
   })
 }
 

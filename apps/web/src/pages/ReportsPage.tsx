@@ -23,6 +23,7 @@ import { CategoryDrilldownModal } from '../components/reports/CategoryDrilldownM
 import NetWorthTrendChart from '../components/reports/NetWorthTrendChart'
 import { TopExpensesTable } from '../components/reports/TopExpensesTable'
 import TrendLineChart from '../components/reports/TrendLineChart'
+import TransactionCategoryIcon from '../components/transaction/TransactionCategoryIcon'
 import './reports.css'
 
 type ReportPeriod = {
@@ -400,7 +401,7 @@ function CategoriesTab({
                       >
                         <span className="report-category-cell__dot" aria-hidden="true"
                           style={{ backgroundColor: category.categoryColor || '#4f46e5' }} />
-                        {category.categoryIcon ? <span aria-hidden="true">{category.categoryIcon}</span> : null}
+                        {category.categoryIcon ? <TransactionCategoryIcon icon={category.categoryIcon} name={category.categoryName} size={16} style={{ flexShrink: 0 }} /> : null}
                         <span className="report-category-cell__name">{category.categoryName}</span>
                       </button>
                     </td>

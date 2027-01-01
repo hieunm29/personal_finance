@@ -16,6 +16,15 @@ export function formatCurrency(amountCents: number, currency = 'VND'): string {
 }
 
 /**
+ * Số gọn cho biểu đồ và ô tóm tắt: VND từ 1 triệu → "7,5tr", còn lại như formatCurrency.
+ */
+export function formatCompactCurrency(amountCents: number, currency = 'VND'): string {
+  const amount = amountCents / 100
+  if (currency === 'VND' && Math.abs(amount) >= 1_000_000) return `${(amount / 1_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })}tr`
+  return formatCurrency(amountCents, currency)
+}
+
+/**
  * Format ngày ISO/YYYY-MM-DD sang dd/MM/yyyy (locale VN)
  * "2026-03-01" → "01/03/2026"
  */
