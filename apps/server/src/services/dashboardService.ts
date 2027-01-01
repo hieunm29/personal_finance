@@ -142,12 +142,10 @@ export function getDashboardData(authUserId: string, month: string): DashboardDa
   }))
 
   // Monthly chart: last 6 months
-  const sixMonthsAgo = (() => {
-    const d = new Date()
-    d.setMonth(d.getMonth() - 5)
-    d.setDate(1)
-    return d.toLocaleDateString('sv')
-  })()
+  // Luôn dựng từ ngày 1: lùi tháng từ ngày 29-31 sẽ nhảy sang tháng kế.
+  const now = new Date()
+  const chartMonthStarts = Array.from({ length: 6 }, (_, index) =>
+    new Date(now.getFullYear(), now.getMonth() - (5 - index), 1).toLocaleDateString('sv'))
 
   const chartRows = db.select({
     type: transactions.type,
@@ -155,16 +153,11 @@ export function getDashboardData(authUserId: string, month: string): DashboardDa
     date: transactions.date,
   })
   .from(transactions)
-  .where(and(eq(transactions.userId, profileId), gte(transactions.date, sixMonthsAgo)))
+  .where(and(eq(transactions.userId, profileId), gte(transactions.date, chartMonthStarts[0])))
   .all()
 
-  const monthMap = new Map<string, { income: number; expense: number }>()
-  for (let i = 5; i >= 0; i--) {
-    const d = new Date()
-    d.setMonth(d.getMonth() - i)
-    d.setDate(1)
-    monthMap.set(d.toLocaleDateString('sv').substring(0, 7), { income: 0, expense: 0 })
-  }
+  const monthMap = new Map<string, { income: number; expense: number }>(
+    chartMonthStarts.map((start) => [start.substring(0, 7), { income: 0, expense: 0 }]))
 
   for (const row of chartRows) {
     const key = row.date.substring(0, 7)

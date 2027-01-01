@@ -53,6 +53,11 @@ function getProfileSettings(authUserId: string) {
   return profile
 }
 
+/** Ghi mốc giá trị của tài sản tại ngày hôm nay. */
+function recordValue(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], assetId: string, value: number) {
+  tx.insert(assetHistory).values({ id: crypto.randomUUID(), assetId, value, date: new Date().toLocaleDateString('sv') }).run()
+}
+
 function asBadRequest(error: unknown): never {
   if (error instanceof Error) {
     throw Object.assign(new Error(error.message), { status: 400 })
@@ -89,15 +94,18 @@ export function createAsset(authUserId: string, data: CreateAssetInput): Asset {
   }
 
   const id = crypto.randomUUID()
-  db.insert(assets).values({
-    id,
-    userId: profile.id,
-    type: data.type,
-    name: data.name,
-    currentValue,
-    metadata,
-    note: data.note ?? null,
-  }).run()
+  db.transaction((tx) => {
+    tx.insert(assets).values({
+      id,
+      userId: profile.id,
+      type: data.type,
+      name: data.name,
+      currentValue,
+      metadata,
+      note: data.note ?? null,
+    }).run()
+    recordValue(tx, id, currentValue)
+  })
   return db.select().from(assets).where(eq(assets.id, id)).get()! as unknown as Asset
 }
 
@@ -131,7 +139,11 @@ export function updateAsset(authUserId: string, assetId: string, data: UpdateAss
     if (data.metadata !== undefined) setFields.metadata = data.metadata
   }
 
-  db.update(assets).set(setFields).where(eq(assets.id, assetId)).run()
+  db.transaction((tx) => {
+    tx.update(assets).set(setFields).where(eq(assets.id, assetId)).run()
+    const nextValue = setFields.currentValue as number | undefined
+    if (nextValue !== undefined && nextValue !== asset.currentValue) recordValue(tx, assetId, nextValue)
+  })
   return db.select().from(assets).where(eq(assets.id, assetId)).get()! as unknown as Asset
 }
 
@@ -282,18 +294,23 @@ export function getNetWorthHistory(authUserId: string, limit?: number): NetWorth
   const values = new Map<string, number>()
   const result: NetWorthHistoryPoint[] = []
   const cursor = new Date(`${rows[0].date.slice(0, 7)}-01T00:00:00Z`)
-  const lastMonth = new Date(`${rows[rows.length - 1].date.slice(0, 7)}-01T00:00:00Z`)
+  const lastRowMonth = rows[rows.length - 1].date.slice(0, 7)
+  const currentMonth = new Date().toLocaleDateString('sv').slice(0, 7)
+  const lastMonth = new Date(`${lastRowMonth > currentMonth ? lastRowMonth : currentMonth}-01T00:00:00Z`)
   let netWorth = 0
   let index = 0
   while (cursor <= lastMonth) {
     const month = cursor.toISOString().slice(0, 7)
+    const addedThisMonth: string[] = []
     while (index < rows.length && rows[index].date.slice(0, 7) === month) {
       const row = rows[index++]
       const value = row.type === 'debt' ? -row.value : row.value
+      if (!values.has(row.assetId)) addedThisMonth.push(row.assetId)
       netWorth += value - (values.get(row.assetId) ?? 0)
       values.set(row.assetId, value)
     }
-    result.push({ month, netWorth })
+    const newAssets = addedThisMonth.reduce((sum, assetId) => sum + values.get(assetId)!, 0)
+    result.push({ month, netWorth, newAssets })
     cursor.setUTCMonth(cursor.getUTCMonth() + 1)
   }
   return limit ? result.slice(-limit) : result
@@ -321,7 +338,10 @@ function addMonths(date: string | null, months: number | null): string | null {
   if (!date || months === null) return null
   const result = new Date(`${date}T00:00:00`)
   if (Number.isNaN(result.getTime())) return null
+  const day = result.getDate()
   result.setMonth(result.getMonth() + months)
+  // Tràn sang tháng sau (31/01 + 1 tháng) thì lùi về ngày cuối của tháng đích.
+  if (result.getDate() !== day) result.setDate(0)
   return result.toLocaleDateString('sv')
 }
 
@@ -389,15 +409,18 @@ function buildAssetOverviewGroups(items: AssetOverviewItem[]): AssetOverviewGrou
     const groupItems = byType.get(type)!
     const totalValue = groupItems.reduce((sum, item) => sum + item.currentValue, 0) * (type === 'debt' ? -1 : 1)
     const pnlValues = groupItems.map((item) => item.pnl).filter((value): value is number => value !== null)
-    const costBasis = groupItems.reduce((sum, item) => sum + (item.costBasis ?? 0), 0)
     const pnl = pnlValues.length > 0 ? pnlValues.reduce((sum, value) => sum + value, 0) : null
+    // % chỉ tính trên các mục đã biết vốn; vốn bằng 0 (form để trống giá mua) sẽ thổi % lên.
+    const withCost = groupItems.filter((item) => item.pnl !== null && (item.costBasis ?? 0) > 0)
+    const costBasis = withCost.reduce((sum, item) => sum + item.costBasis!, 0)
+    const costedPnl = withCost.reduce((sum, item) => sum + item.pnl!, 0)
     return {
       type,
       label: TYPE_LABELS[type] ?? type,
       count: groupItems.length,
       totalValue,
       pnl,
-      pnlPercent: pnl !== null && costBasis > 0 ? Math.round((pnl / costBasis) * 1000) / 10 : null,
+      pnlPercent: costBasis > 0 ? Math.round((costedPnl / costBasis) * 1000) / 10 : null,
       expectedInterest: groupItems.reduce((sum, item) => sum + (item.expectedInterest ?? 0), 0) || null,
       items: groupItems.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     }
@@ -410,7 +433,9 @@ export function getAssetOverview(authUserId: string): AssetOverview {
   const rows = db.select().from(assets).where(eq(assets.userId, profileId)).orderBy(desc(assets.updatedAt)).all()
   const netWorthData = getNetWorth(authUserId)
   const history = getNetWorthHistory(authUserId, 24)
-  const previousPoint = history.length > 0 ? history[history.length - 1] : null
+  // Điểm cuối là tháng này, nên mốc so sánh (cuối tháng trước) là điểm áp chót.
+  const previousPoint = history.length > 1 ? history[history.length - 2] : null
+  const hasNewAssets = history.length > 0 && history[history.length - 1].newAssets !== 0
   const netWorthDelta = previousPoint ? netWorthData.netWorth - previousPoint.netWorth : null
   const items = rows.map(buildAssetOverviewItem)
   const investmentPnl = items.reduce((sum, item) => sum + (item.pnl ?? 0), 0)
@@ -419,7 +444,7 @@ export function getAssetOverview(authUserId: string): AssetOverview {
     goldPricePerLuong: profile.goldPricePerLuong,
     previousNetWorth: previousPoint?.netWorth ?? null,
     netWorthDelta,
-    netWorthDeltaPercent: netWorthDelta !== null && previousPoint?.netWorth ? Math.round((netWorthDelta / Math.abs(previousPoint.netWorth)) * 1000) / 10 : null,
+    netWorthDeltaPercent: !hasNewAssets && netWorthDelta !== null && previousPoint?.netWorth ? Math.round((netWorthDelta / Math.abs(previousPoint.netWorth)) * 1000) / 10 : null,
     totalAssets: netWorthData.totalAssets,
     totalDebt: netWorthData.totalDebt,
     investmentPnl,

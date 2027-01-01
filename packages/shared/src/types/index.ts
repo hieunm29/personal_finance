@@ -310,6 +310,7 @@ export interface NetWorthData {
 export interface NetWorthHistoryPoint {
   month: string // YYYY-MM
   netWorth: number
+  newAssets: number // giá trị cuối tháng (nợ mang dấu âm) của tài sản có mốc đầu tiên trong tháng
 }
 
 export interface AssetOverviewItem extends Asset {

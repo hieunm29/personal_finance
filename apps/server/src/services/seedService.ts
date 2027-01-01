@@ -4,9 +4,9 @@ import {
   userProfiles,
   categoryGroups,
   categories,
-  assets,
 } from '../db/schema'
 import { DEFAULT_CATEGORY_GROUPS } from '@pf/shared'
+import { createAsset } from './assetService'
 
 export async function seedUserData(
   authUserId: string,
@@ -66,14 +66,7 @@ export async function seedUserData(
 
   // Tài khoản tiền mặt mặc định — là tài sản loại 'cash' để có số dư thật,
   // tự cộng/trừ theo giao dịch và tính vào tổng tài sản.
-  db.insert(assets)
-    .values({
-      userId: user.id,
-      type: 'cash',
-      name: 'Tiền mặt',
-      currentValue: 0,
-    })
-    .run()
+  createAsset(authUserId, { type: 'cash', name: 'Tiền mặt', currentValue: 0 })
 
   return user
 }

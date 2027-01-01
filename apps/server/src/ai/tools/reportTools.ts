@@ -84,7 +84,9 @@ export function buildReportTools(ctx: ToolContext) {
 
   const netWorthTool = betaTool({
     name: 'get_net_worth',
-    description: 'Tổng tài sản ròng, tổng tài sản, tổng nợ và phân bổ theo loại tài sản. Dùng cho "tôi có bao nhiêu tài sản".',
+    description: 'Tổng tài sản ròng, tổng tài sản, tổng nợ và phân bổ theo loại tài sản. Dùng cho "tôi có bao nhiêu tài sản". ' +
+      'changeFromLastMonthVnd là thay đổi so với cuối tháng trước và đã gồm changeFromNewAssetsVnd; ' +
+      'changeFromNewAssetsVnd là phần do mới thêm tài sản/nợ trong tháng này, không phải tăng giá hay tăng trưởng.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     run: async () => {
       const overview = getAssetOverview(ctx.authUserId)
@@ -93,6 +95,7 @@ export function buildReportTools(ctx: ToolContext) {
         totalAssetsVnd: centsToVnd(overview.totalAssets),
         totalDebtVnd: centsToVnd(overview.totalDebt),
         changeFromLastMonthVnd: overview.netWorthDelta === null ? null : centsToVnd(overview.netWorthDelta),
+        changeFromNewAssetsVnd: overview.netWorthDelta === null ? null : centsToVnd(overview.history[overview.history.length - 1].newAssets),
         allocation: overview.allocation.map((item) => ({
           type: item.label,
           valueVnd: centsToVnd(item.totalValue),

@@ -220,7 +220,7 @@ export function generateDueTransactions(authUserId: string, today = new Date().t
           if (!asset || asset.userId !== profileId) throw Object.assign(new Error('Asset not found'), { status: 404 })
           const nextValue = asset.currentValue + (template.type === 'income' ? template.amount : -template.amount)
           tx.update(assets).set({ currentValue: nextValue }).where(eq(assets.id, template.assetId)).run()
-          tx.insert(assetHistory).values({ id: crypto.randomUUID(), assetId: template.assetId, value: nextValue, date: occurrence }).run()
+          tx.insert(assetHistory).values({ id: crypto.randomUUID(), assetId: template.assetId, value: nextValue, date: today }).run()
         }
         lastGeneratedDate = occurrence
         createdIds.push(id)

@@ -6,6 +6,7 @@ import type {
   MonthlyChartPoint,
 } from '@pf/shared'
 import { formatCurrency } from '../../utils/format'
+import { netWorthChange, newAssetsNote } from '../../utils/netWorth'
 import './dashboard-overview.css'
 
 interface NetWorthOverviewProps {
@@ -132,10 +133,7 @@ export function NetWorthOverview({ netWorth, history = [], currency, loading = f
   if (loading) return <LoadingOverview />
 
   const sparklinePoints = netWorthSparklinePath(history)
-  const previous = history.length > 1 ? history[history.length - 2] : undefined
-  const latest = history.length > 0 ? history[history.length - 1] : undefined
-  const change = latest && previous ? latest.netWorth - previous.netWorth : null
-  const changePct = latest && previous ? percentChange(latest.netWorth, previous.netWorth) : null
+  const change = netWorthChange(history)
   const allocations = netWorth?.byType ?? []
   const hasNetWorthData = netWorth !== undefined && (
     allocations.length > 0 || netWorth.totalAssets !== 0 || netWorth.totalDebt !== 0
@@ -154,11 +152,11 @@ export function NetWorthOverview({ netWorth, history = [], currency, loading = f
               <div className="db-overview-net-worth-value">
                 {formatCurrency(netWorth.netWorth, currency)}
               </div>
-              {change !== null && (
-                <div className={`db-overview-delta ${change < 0 ? 'db-overview-delta-negative' : ''}`}>
-                  <strong>{change >= 0 ? '▲' : '▼'} {formatCurrency(Math.abs(change), currency)}</strong>
-                  {changePct !== null && ` (${changePct >= 0 ? '+' : ''}${changePct.toFixed(1)}%)`}
-                  <span>so với bản ghi trước</span>
+              {change && (
+                <div className={`db-overview-delta ${change.amount < 0 ? 'db-overview-delta-negative' : ''}`}>
+                  <strong>{change.amount >= 0 ? '▲' : '▼'} {formatCurrency(Math.abs(change.amount), currency)}</strong>
+                  {change.percent !== null && ` (${change.percent >= 0 ? '+' : ''}${change.percent.toFixed(1)}%)`}
+                  <span>so với tháng trước{newAssetsNote(change.newAssets, (cents) => formatCurrency(cents, currency))}</span>
                 </div>
               )}
             </div>
