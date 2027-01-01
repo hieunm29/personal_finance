@@ -37,16 +37,17 @@ async function runChild() {
   const recurring = await import('./recurringService')
   const db = (await import('../db')).sqlite
 
-  const original = transactions.createTransaction('auth-recurring-test', {
+  // Lịch tạo thẳng qua API có ngày bắt đầu rõ ràng nên ghi đủ từ ngày đó. Bật lặp lại trên một giao dịch thì
+  // không ghi bù: xem recurringSchedule.test.ts.
+  const rent = recurring.createRecurring('auth-recurring-test', {
     type: 'expense', amount: 100_000, categoryId: category, walletId: `asset-${asset}`,
-    date: '2026-01-31', note: 'Rent', isRecurring: true, recurrenceInterval: 'monthly',
+    note: 'Rent', interval: 'monthly', startDate: '2026-01-31',
   })
-  assert.equal(original.recurringTemplateId !== null, true)
-  assert.equal(original.recurrenceInterval, 'monthly')
-  assert.equal((db.query('SELECT current_value AS value FROM assets WHERE id = ?').get(asset) as { value: number }).value, 900_000)
-
   const generated = recurring.generateDueTransactions('auth-recurring-test', '2026-03-31')
-  assert.equal(generated.created, 2)
+  assert.equal(generated.created, 3)
+  const original = transactions.getTransactionById('auth-recurring-test', generated.transactionIds[0])
+  assert.equal(original.recurringTemplateId, rent.id)
+  assert.equal(original.recurrenceInterval, 'monthly')
   assert.deepEqual(db.query('SELECT date FROM transactions WHERE recurring_template_id = ? ORDER BY date').all(original.recurringTemplateId), [
     { date: '2026-01-31' }, { date: '2026-02-28' }, { date: '2026-03-31' },
   ])
@@ -63,7 +64,7 @@ async function runChild() {
     date: '2026-02-28', note: 'Delete me', isRecurring: true, recurrenceInterval: 'monthly',
   })
   const deletedTemplate = deletedSchedule.recurringTemplateId!
-  transactions.deleteTransaction('auth-recurring-test', deletedSchedule.id)
+  transactions.deleteTransaction('auth-recurring-test', deletedSchedule.id, { stopSchedule: true })
   assert.equal((db.query('SELECT is_active AS active FROM recurring_templates WHERE id = ?').get(deletedTemplate) as { active: number }).active, 0)
 
   const catchup = recurring.createRecurring('auth-recurring-test', {

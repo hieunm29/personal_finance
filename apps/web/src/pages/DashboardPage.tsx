@@ -117,7 +117,7 @@ export default function DashboardPage() {
         }
       }}>
         {form === 'create' ? <TransactionForm mode="create" onSuccess={onTransactionSaved} onCancel={() => setForm(null)} /> : editTxn ? <TransactionForm key={editTxn.id} mode="edit" transactionId={editTxn.id} defaultValues={{
-          type: editTxn.type as 'income' | 'expense', amount: editTxn.amount, categoryId: editTxn.categoryId, walletId: editTxn.assetId ? `asset-${editTxn.assetId}` : (editTxn.walletId ?? ''), date: editTxn.date, note: editTxn.note ?? '', isRecurring: editTxn.isRecurring, recurrenceInterval: editTxn.recurrenceInterval ?? undefined,
+          type: editTxn.type as 'income' | 'expense', amount: editTxn.amount, categoryId: editTxn.categoryId, walletId: editTxn.assetId ? `asset-${editTxn.assetId}` : (editTxn.walletId ?? ''), date: editTxn.date, note: editTxn.note ?? '', isRecurring: editTxn.isRecurring, recurrenceInterval: editTxn.recurrenceInterval ?? undefined, recurrenceActive: editTxn.recurrenceActive,
         }} onSuccess={onTransactionSaved} onCancel={() => setForm(null)} /> : editLoading ? <p role="status">Đang tải giao dịch…</p> : editError ? <div role="alert"><p>Không thể tải giao dịch.</p><button className="db-button" onClick={() => void refetchEdit()}>Thử lại</button><button className="db-button" onClick={() => setForm(null)}>Đóng</button></div> : null}
       </dialog>
     </div>

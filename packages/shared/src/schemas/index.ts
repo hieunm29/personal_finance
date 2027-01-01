@@ -73,7 +73,9 @@ export const createTransactionSchema = transactionInputSchema.refine((value) => 
   path: ['recurrenceInterval'],
 })
 
-export const updateTransactionSchema = transactionInputSchema.omit({ type: true }).partial()
+export const updateTransactionSchema = transactionInputSchema.omit({ type: true }).extend({ applyToFuture: z.boolean() }).partial()
+
+export const deleteTransactionQuerySchema = z.object({ stopSchedule: z.enum(['true', 'false']).optional() })
 
 /** Chuyển tiền giữa 2 tài khoản (tiền mặt / ngân hàng) của chính người dùng. */
 export const createTransferSchema = z.object({

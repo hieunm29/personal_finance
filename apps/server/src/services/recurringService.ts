@@ -101,6 +101,11 @@ export function getRecurringById(authUserId: string, id: string): RecurringWithR
   return row as unknown as RecurringWithRelations
 }
 
+/** lastGeneratedDate của lịch vừa bật, bật lại hoặc đổi chu kỳ: ngày lớn nhất trong hôm nay và `dates`. */
+export function skipPastOccurrences(...dates: Array<string | null | undefined>): string {
+  return dates.reduce<string>((latest, date) => (date && date > latest ? date : latest), new Date().toLocaleDateString('sv'))
+}
+
 export function updateRecurring(authUserId: string, id: string, data: UpdateRecurringInput) {
   const profileId = profileIdFor(authUserId)
   const existing = db.select().from(recurringTemplates)
@@ -115,6 +120,10 @@ export function updateRecurring(authUserId: string, id: string, data: UpdateRecu
   if (data.endDate !== undefined) updates.endDate = data.endDate
   if (interval !== undefined) updates.interval = interval
   if (data.isActive !== undefined) updates.isActive = data.isActive
+  // Vừa bật lại hoặc đổi chu kỳ: không ghi bù các kỳ đã qua.
+  const resumed = data.isActive === true && !existing.isActive
+  const intervalChanged = interval !== undefined && interval !== existing.interval
+  if (resumed || intervalChanged) updates.lastGeneratedDate = skipPastOccurrences(existing.lastGeneratedDate)
   db.update(recurringTemplates).set(updates).where(eq(recurringTemplates.id, id)).run()
   return getRecurringById(authUserId, id)
 }

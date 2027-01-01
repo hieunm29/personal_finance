@@ -4,6 +4,7 @@ import {
   createTransactionSchema,
   createTransferSchema,
   updateTransactionSchema,
+  deleteTransactionQuerySchema,
   transactionFilterSchema,
   transactionAnalyticsFilterSchema,
 } from '@pf/shared'
@@ -66,8 +67,9 @@ transactions.put('/:id', zValidator('json', updateTransactionSchema), (c) => {
   return c.json({ data: transaction })
 })
 
-transactions.delete('/:id', (c) => {
-  deleteTransaction(c.get('userId'), c.req.param('id'))
+transactions.delete('/:id', zValidator('query', deleteTransactionQuerySchema), (c) => {
+  const { stopSchedule } = c.req.valid('query')
+  deleteTransaction(c.get('userId'), c.req.param('id'), { stopSchedule: stopSchedule === 'true' })
   return c.body(null, 204)
 })
 

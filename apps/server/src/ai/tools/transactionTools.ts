@@ -97,14 +97,19 @@ export function buildTransactionTools(ctx: ToolContext) {
         .orderBy(desc(sql`rowid`)) // thứ tự chèn, chính xác hơn created_at (theo giây)
         .get()
       if (!last) toolFail('Không có giao dịch nào do trợ lý ghi để hoàn tác.')
+      let scheduleRunning = false
       try {
-        deleteTransaction(ctx.authUserId, last.refId)
+        scheduleRunning = deleteTransaction(ctx.authUserId, last.refId).scheduleRunning
       } catch (error) {
         // Giao dịch đã bị xóa trên web → vẫn đánh dấu đã hoàn tác.
         if ((error as { status?: number }).status !== 404) throw error
       }
       db.update(aiActions).set({ undoneAt: new Date().toISOString() }).where(eq(aiActions.id, last.id)).run()
-      return json({ ok: true, undone: last.summary })
+      return json({
+        ok: true,
+        undone: last.summary,
+        ...(scheduleRunning && { note: 'Chỉ xóa giao dịch này. Lịch định kỳ của nó vẫn chạy; muốn dừng thì tắt lặp lại ở một kỳ sau trên web.' }),
+      })
     },
   })
 

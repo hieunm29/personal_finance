@@ -14,14 +14,14 @@ import { useWallets } from '../../hooks/useWallets'
 import { useAssets } from '../../hooks/useAssets'
 import { useCreateTransaction, useCreateTransfer, useUpdateTransaction } from '../../hooks/useTransactions'
 import { formatCurrency } from '../../utils/format'
-import { initialRecurrence } from '../../utils/recurrence'
+import { editTransactionPayload, initialRecurrence, recurrenceHint } from '../../utils/recurrence'
 import TransactionCategoryIcon from './TransactionCategoryIcon'
 import './transaction-form.css'
 
 type TransactionFormAppearance = 'default' | 'modal' | 'redesigned'
 type FormType = 'income' | 'expense' | 'transfer'
 type RecurrenceInterval = 'weekly' | 'monthly' | 'yearly'
-type ExtendedDefaults = Partial<CreateTransactionInput> & { recurrenceInterval?: RecurrenceInterval }
+type ExtendedDefaults = Partial<CreateTransactionInput> & { recurrenceInterval?: RecurrenceInterval; recurrenceActive?: boolean | null }
 
 interface TransactionFormProps {
   mode: 'create' | 'edit'
@@ -275,14 +275,16 @@ function NoteField({ register, error, modal }: { register: UseFormRegister<Creat
   )
 }
 
-function RecurringField({ enabled, interval, setEnabled, setInterval, modal }: { enabled: boolean; interval?: RecurrenceInterval; setEnabled: (value: boolean) => void; setInterval: (value: RecurrenceInterval) => void; modal: boolean }) {
-  if (!modal) return null
+function RecurringField({ enabled, interval, setEnabled, setInterval, modal, running, hint, applyToFuture, setApplyToFuture }: { enabled: boolean; interval?: RecurrenceInterval; setEnabled: (value: boolean) => void; setInterval: (value: RecurrenceInterval) => void; modal: boolean; running: boolean; hint: string; applyToFuture: boolean; setApplyToFuture: (value: boolean) => void }) {
+  // Form kiểu cũ không có công tắc; chỉ cần nói rõ việc sửa không đụng tới lịch đang chạy.
+  if (!modal) return running ? <p className="text-sm text-gray-500">{hint}</p> : null
   return (
     <div className="txf-repeat">
       <span className="txf-repeat-icon" aria-hidden="true">↻</span>
-      <span className="txf-repeat-copy"><strong>Lặp lại định kỳ</strong><small>Tự động tạo giao dịch hàng tuần / tháng / năm</small></span>
+      <span className="txf-repeat-copy"><strong>Lặp lại định kỳ</strong><small>{hint}</small></span>
       <button type="button" role="switch" aria-checked={enabled} aria-label="Bật lặp lại" className={`txf-switch ${enabled ? 'is-on' : ''}`} onClick={() => setEnabled(!enabled)}><span aria-hidden="true" /></button>
       {enabled && <label className="txf-interval-label">Chu kỳ<select value={interval ?? 'monthly'} onChange={(event) => setInterval(event.target.value as RecurrenceInterval)} className="txf-interval-select" aria-label="Chu kỳ lặp lại"><option value="weekly">Hàng tuần</option><option value="monthly">Hàng tháng</option><option value="yearly">Hàng năm</option></select></label>}
+      {running && enabled && <label className="txf-interval-label"><input type="checkbox" checked={applyToFuture} onChange={(event) => setApplyToFuture(event.target.checked)} />Áp dụng nội dung này cho các kỳ sau</label>}
     </div>
   )
 }
@@ -302,6 +304,10 @@ export default function TransactionForm({ mode, transactionId, defaultValues, on
   const selectedDate = watch('date')
   const isRecurring = watch('isRecurring')
   const recurrenceInterval = watch('recurrenceInterval') as RecurrenceInterval | undefined
+  // Giữ trạng thái lịch lúc mở form, cùng mốc với giá trị trong form, để chỉ gửi thứ người dùng đã đổi.
+  const [savedRecurrence] = useState(() => initialRecurrence(defaultValues))
+  const [applyToFuture, setApplyToFuture] = useState(false)
+  const recurrenceText = recurrenceHint({ initial: savedRecurrence, stopped: defaultValues?.recurrenceActive === false, enabled: Boolean(isRecurring), interval: recurrenceInterval, applyToFuture, date: selectedDate, today: todayString() })
   const prevTypeRef = useRef(selectedType)
   const submissionPendingRef = useRef(false)
   useEffect(() => {
@@ -347,7 +353,7 @@ export default function TransactionForm({ mode, transactionId, defaultValues, on
     if (submissionPendingRef.current) return
     submissionPendingRef.current = true
     try {
-      if (mode === 'edit') await updateMutation.mutateAsync(data)
+      if (mode === 'edit') await updateMutation.mutateAsync(editTransactionPayload(data, savedRecurrence, applyToFuture))
       else if (data.type === 'transfer') {
         await createTransferMutation.mutateAsync({ fromAccountId: data.walletId, toAccountId: data.toWalletId ?? '', amount: data.amount, date: data.date, note: data.note || undefined })
       } else await createMutation.mutateAsync(data)
@@ -380,7 +386,7 @@ export default function TransactionForm({ mode, transactionId, defaultValues, on
       {modal ? <div className="txf-two-column"><WalletField register={register} options={walletOptions} loading={isLoading} error={errors.walletId?.message} modal /><DateField register={register} selectedDate={selectedDate} setDate={setDate} error={errors.date?.message} modal /></div> : <><WalletField register={register} options={walletOptions} loading={isLoading} error={errors.walletId?.message} modal={false} /><DateField register={register} selectedDate={selectedDate} setDate={setDate} error={errors.date?.message} modal={false} /></>}
     </>}
     <NoteField register={register} error={errors.note?.message} modal={modal} />
-    {!isTransfer && <RecurringField enabled={isRecurring} interval={recurrenceInterval} setEnabled={(value) => setValue('isRecurring', value, { shouldDirty: true, shouldValidate: true })} setInterval={(value) => setValue('recurrenceInterval', value, { shouldDirty: true, shouldValidate: true })} modal={modal} />}
+    {!isTransfer && <RecurringField enabled={isRecurring} interval={recurrenceInterval} setEnabled={(value) => setValue('isRecurring', value, { shouldDirty: true, shouldValidate: true })} setInterval={(value) => setValue('recurrenceInterval', value, { shouldDirty: true, shouldValidate: true })} modal={modal} running={savedRecurrence.isRecurring} hint={recurrenceText} applyToFuture={applyToFuture} setApplyToFuture={setApplyToFuture} />}
     {activeMutation.error && <p className={modal ? 'txf-server-error' : 'text-sm text-red-600'} role="alert">{activeMutation.error.message}</p>}
   </>
   if (!modal) return <form onSubmit={handleSubmit((data) => onSubmit(data))} className="space-y-4">{formBody}<div className="flex gap-3 pt-1"><button type="submit" disabled={isSubmitting || activeMutation.isPending} className="flex-1 rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50">{activeMutation.isPending ? 'Đang lưu...' : 'Lưu giao dịch'}</button>{onCancel && <button type="button" onClick={onCancel} className="rounded-md border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Hủy</button>}</div></form>

@@ -83,6 +83,8 @@ export interface Transaction {
   assetId: string | null
   recurringTemplateId: string | null
   recurrenceInterval: RecurrenceInterval | null
+  /** Lịch định kỳ của giao dịch có đang chạy không; null khi không có lịch. */
+  recurrenceActive: boolean | null
   toWalletId: string | null
   /** Chuyển khoản: tài khoản đích. */
   toAssetId: string | null
