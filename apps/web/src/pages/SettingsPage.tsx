@@ -199,7 +199,7 @@ function ChangePasswordSection() {
     const { error } = await authClient.changePassword({
       currentPassword: data.currentPassword,
       newPassword: data.newPassword,
-      revokeOtherSessions: false,
+      revokeOtherSessions: true,
     })
 
     if (error) {
@@ -274,13 +274,13 @@ function ChangePasswordSection() {
           <button
             type="submit"
             disabled={isSubmitting}
-            className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50"
+            className="shrink-0 rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isSubmitting ? 'Đang đổi...' : 'Đổi mật khẩu'}
           </button>
 
           {success && (
-            <span className="text-sm text-green-600">Đổi mật khẩu thành công</span>
+            <span className="text-sm text-green-600">Đổi mật khẩu thành công. Các thiết bị khác đã được đăng xuất.</span>
           )}
         </div>
       </form>

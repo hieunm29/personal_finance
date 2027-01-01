@@ -142,6 +142,7 @@ Các biến cần đặt ở production:
 | `APP_DOMAIN` | `finance.example.com` (A record đã trỏ về Public IP) |
 | `BETTER_AUTH_URL`, `FRONTEND_URL`, `PUBLIC_BASE_URL` | `https://finance.example.com` (cùng một địa chỉ, vì web và API chung origin) |
 | `BETTER_AUTH_SECRET` | chuỗi ngẫu nhiên ≥ 32 ký tự (lệnh `sed` ở trên đã sinh) |
+| `ALLOW_SIGNUP` | để trống: chỉ tài khoản đầu tiên đăng ký được (xem "Thêm tài khoản" ở mục 10) |
 | `AI_PROVIDER`, `OPENROUTER_API_KEY` hoặc `ANTHROPIC_API_KEY` | như bản dev |
 | `ZALO_BOT_TOKEN`, `ZALO_WEBHOOK_SECRET` | như bản dev (secret ≥ 8 ký tự) |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | tùy chọn, bật sao lưu ra ngoài máy chủ (mục 10) |
@@ -194,6 +195,8 @@ Cần `ZALO_BOT_TOKEN`, `ZALO_WEBHOOK_SECRET`, `PUBLIC_BASE_URL` trong `.env`. K
 
 Truy cập `https://<APP_DOMAIN>`. Nếu chứng chỉ chưa được cấp: `docker compose logs caddy`. Nếu từng mở cổng 3000 để thử thì **đóng lại** trong Security List.
 
+**Đăng ký tài khoản ngay sau khi dựng xong:** ở production, người đăng ký đầu tiên giữ máy chủ và người đăng ký sau bị từ chối. Nếu đã chuyển dữ liệu theo mục 8b thì đăng nhập bằng tài khoản cũ.
+
 ---
 
 ## 10. Vận hành: update, backup, log
@@ -244,6 +247,18 @@ docker compose restart app      # restart
 docker compose down             # dừng (volume DB vẫn còn)
 ```
 
+**Thêm tài khoản:**
+
+Khi đã có một tài khoản, máy chủ không nhận đăng ký mới. Muốn thêm người:
+1. Đặt `ALLOW_SIGNUP=true` trong `.env`, rồi `docker compose up -d`.
+2. Đăng ký tài khoản mới trên trang web. Trong lúc này ai mở được trang cũng đăng ký được.
+3. Xóa giá trị (`ALLOW_SIGNUP=`), rồi `docker compose up -d` lần nữa (`restart` không đọc lại `.env`).
+
+Xem ai đã có tài khoản:
+```bash
+docker compose exec app bun -e "console.table(new (require('bun:sqlite').Database)('data/app.db').query('SELECT email, datetime(created_at, \'unixepoch\') AS created FROM user ORDER BY created_at').all())"
+```
+
 **Seed dữ liệu mẫu (nếu cần, chỉ chạy 1 lần):**
 ```bash
 docker compose exec app bun run --filter './apps/server' db:seed
@@ -259,6 +274,7 @@ docker compose exec app bun run --filter './apps/server' db:seed
 - [ ] Tạo `.env` từ `.env.example` (APP_DOMAIN, 3 URL, BETTER_AUTH_SECRET ngẫu nhiên, AI_*, ZALO_*)
 - [ ] (Nếu giữ dữ liệu cũ) chuyển `app.db` lên volume — mục 8b
 - [ ] `docker compose up -d --build` → `docker compose ps` thấy `app` healthy
+- [ ] Đăng ký tài khoản của bạn ngay khi mở được trang
 - [ ] Mở `https://<APP_DOMAIN>` được và đăng nhập được
 - [ ] Đăng ký webhook Zalo — mục 8c, nhắn thử cho bot
 - [ ] Bật sao lưu R2 (mục 10) và thử khôi phục một lần

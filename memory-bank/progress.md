@@ -2,7 +2,7 @@
 
 ## Trạng thái Hiện tại
 **Giai đoạn:** Phase 1 MVP đã xong; đang làm "Đợt 1 — dùng được mỗi ngày" (xem mục cuối phần Đã hoàn thành)
-**Cập nhật:** 2026-11-21
+**Cập nhật:** 2027-01-01 (sửa 41 lỗi trong checklist, xem `activeContext.md`)
 
 ---
 
