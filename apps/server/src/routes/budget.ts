@@ -1,7 +1,6 @@
 import { Hono } from 'hono'
-import { z } from 'zod'
-import { zValidator } from '@hono/zod-validator'
-import { createBudgetSchema, updateBudgetSchema, copyPreviousBudgetSchema } from '@pf/shared'
+import { zValidator } from '../middleware/validate'
+import { createBudgetSchema, updateBudgetSchema, copyPreviousBudgetSchema, budgetFilterSchema } from '@pf/shared'
 import {
   getBudget,
   upsertBudget,
@@ -17,30 +16,26 @@ import {
 type Variables = { userId: string }
 const budgetRoute = new Hono<{ Variables: Variables }>()
 
-const monthQuerySchema = z.object({
-  month: z.string().regex(/^\d{4}-\d{2}$/),
-})
-
 budgetRoute.get('/history', (c) => {
   const history = getBudgetHistory(c.get('userId'))
   return c.json({ data: history })
 })
 
-budgetRoute.get('/overview', zValidator('query', monthQuerySchema), (c) => {
+budgetRoute.get('/overview', zValidator('query', budgetFilterSchema), (c) => {
   return c.json({ data: getBudgetOverview(c.get('userId'), c.req.valid('query').month) })
 })
 
-budgetRoute.get('/suggestion', zValidator('query', monthQuerySchema), (c) => {
+budgetRoute.get('/suggestion', zValidator('query', budgetFilterSchema), (c) => {
   return c.json({ data: getBudgetSuggestion(c.get('userId'), c.req.valid('query').month) })
 })
 
-budgetRoute.get('/progress', zValidator('query', monthQuerySchema), (c) => {
+budgetRoute.get('/progress', zValidator('query', budgetFilterSchema), (c) => {
   const { month } = c.req.valid('query')
   const progress = getBudgetProgress(c.get('userId'), month)
   return c.json({ data: progress })
 })
 
-budgetRoute.get('/', zValidator('query', monthQuerySchema), (c) => {
+budgetRoute.get('/', zValidator('query', budgetFilterSchema), (c) => {
   const { month } = c.req.valid('query')
   const budget = getBudget(c.get('userId'), month)
   return c.json({ data: budget })

@@ -10,6 +10,8 @@ import {
 } from '../hooks/useCategories'
 import { useCategoryGroups, useDeleteCategoryGroup } from '../hooks/useCategoryGroups'
 import { apiClient } from '../services/apiClient'
+import type { CategoryUsage } from '../utils/deleteCategory'
+import { initialGroupId, nextSelected } from '../utils/categoryEditor'
 import TransactionCategoryIcon from '../components/transaction/TransactionCategoryIcon'
 import CategoryGroupForm from '../components/category/CategoryGroupForm'
 import DeleteCategoryDialog from '../components/category/DeleteCategoryDialog'
@@ -74,7 +76,7 @@ function CategoryEditor({ mode, category, type, defaultGroupId, groups, onClose,
   const [name, setName] = useState('')
   const [color, setColor] = useState(COLOR_PRESET[0])
   const [icon, setIcon] = useState(ICON_PRESET[0])
-  const [groupId, setGroupId] = useState(defaultGroupId ?? groups[0]?.id ?? '')
+  const [groupId, setGroupId] = useState(() => initialGroupId(groups, category, defaultGroupId))
   const [iconSearch, setIconSearch] = useState('')
   const [iconCategory, setIconCategory] = useState('all')
   const isPending = createMutation.isPending || updateMutation.isPending
@@ -85,7 +87,7 @@ function CategoryEditor({ mode, category, type, defaultGroupId, groups, onClose,
     setName(category?.name ?? '')
     setColor(category?.color ?? COLOR_PRESET[0])
     setIcon(category?.icon ?? ICON_PRESET[0])
-    setGroupId(category?.groupId ?? defaultGroupId ?? groups[0]?.id ?? '')
+    setGroupId(initialGroupId(groups, category, defaultGroupId))
     setIconSearch('')
     setIconCategory('all')
   }, [category, defaultGroupId, groups])
@@ -151,7 +153,8 @@ export default function CategoriesPage() {
   const [createGroupOpen, setCreateGroupOpen] = useState(false)
   const [editGroup, setEditGroup] = useState<CategoryGroup | null>(null)
   const [deleteCategory, setDeleteCategory] = useState<CategoryWithGroup | null>(null)
-  const [deleteCount, setDeleteCount] = useState(0)
+  const [deleteUsage, setDeleteUsage] = useState<CategoryUsage | null>(null)
+  const [deleteError, setDeleteError] = useState('')
   const [error, setError] = useState('')
   const editorDialogRef = useRef<HTMLDialogElement>(null)
 
@@ -168,10 +171,8 @@ export default function CategoriesPage() {
   const incomeCount = categories.filter((category) => category.type === 'income').length
 
   useEffect(() => {
-    const current = selected && categories.find((category) => category.id === selected.id && category.type === activeTab)
-    if (current) setSelected(current)
-    else setSelected(categories.find((category) => category.type === activeTab && category.isVisible) ?? null)
-  }, [activeTab, categories, selected])
+    setSelected(nextSelected(editorMode, selected, categories, activeTab))
+  }, [activeTab, categories, selected, editorMode])
 
   useEffect(() => {
     if (!mobileEditorOpen) { editorDialogRef.current?.close(); return }
@@ -183,18 +184,29 @@ export default function CategoriesPage() {
   const openCategory = (category: CategoryWithGroup) => { setSelected(category); setEditorMode('edit'); setMobileEditorOpen(true) }
   const openCreate = (groupId?: string) => { setSelected(null); setEditorMode('create'); setCreateGroupId(groupId ?? groups[0]?.id); setMobileEditorOpen(true) }
 
+  const fetchUsage = async (id: string) => (await apiClient<{ data: CategoryUsage }>(`/categories/${id}/usage`)).data
+
   const openDelete = async (category: CategoryWithGroup) => {
+    setError(''); setDeleteError('')
+    // The editor is a modal <dialog>: close it first, otherwise everything outside it is inert.
+    setMobileEditorOpen(false)
     try {
-      const response = await apiClient<{ meta?: { total?: number } }>(`/transactions?categoryId=${category.id}&limit=1`)
-      setDeleteCount(response.meta?.total ?? 0)
+      setDeleteUsage(await fetchUsage(category.id))
       setDeleteCategory(category)
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không thể kiểm tra giao dịch') }
   }
 
   const confirmDelete = async (replacementCategoryId?: string) => {
     if (!deleteCategory) return
-    await deleteCategoryMutation.mutateAsync({ id: deleteCategory.id, replacementCategoryId })
-    setDeleteCategory(null); setSelected(null); setMobileEditorOpen(false)
+    setDeleteError('')
+    try {
+      await deleteCategoryMutation.mutateAsync({ id: deleteCategory.id, replacementCategoryId })
+      setDeleteCategory(null); setSelected(null); setMobileEditorOpen(false)
+    } catch (cause) {
+      setDeleteError(cause instanceof Error ? cause.message : 'Không thể xóa danh mục')
+      // Usage may have changed since the dialog opened; reload so the replacement picker can appear.
+      try { setDeleteUsage(await fetchUsage(deleteCategory.id)) } catch { /* keep the previous usage */ }
+    }
   }
 
   const handleDeleteGroup = async (group: CategoryGroup) => {
@@ -202,12 +214,16 @@ export default function CategoriesPage() {
     try { await deleteGroupMutation.mutateAsync(group.id) } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không thể xóa nhóm') }
   }
 
+  const tabs = <div className="cat-tabs"><button type="button" className={activeTab === 'expense' ? 'on expense' : ''} onClick={() => setActiveTab('expense')}>↑ <span>Chi tiêu</span>{categoriesQuery.data && <b>{expenseCount}</b>}</button><button type="button" className={activeTab === 'income' ? 'on income' : ''} onClick={() => setActiveTab('income')}>↓ <span>Thu nhập</span>{categoriesQuery.data && <b>{incomeCount}</b>}</button></div>
+
+  if ((categoriesQuery.error && !categoriesQuery.data) || (groupsQuery.error && !groupsQuery.data)) return <div className="cat-page"><header className="cat-topbar"><div><h1>Danh mục</h1><p>Không thể tải dữ liệu</p></div></header><main className="cat-content"><div className="cat-toolbar">{tabs}</div><div className="cat-alert" role="alert">Có lỗi khi tải danh mục. Vui lòng thử lại.</div></main></div>
+
   if (categoriesQuery.isLoading || groupsQuery.isLoading) return <div className="cat-page"><div className="cat-topbar"><div><h1>Danh mục</h1><p>Đang tải danh mục...</p></div></div><div className="cat-loading">{[1, 2, 3].map((item) => <div key={item} />)}</div></div>
 
   return <div className="cat-page">
     <header className="cat-topbar"><div><h1>Danh mục</h1><p>Sắp xếp các khoản thu chi theo nhóm để theo dõi dễ hơn</p></div><div className="cat-top-actions"><button type="button" className="cat-button" onClick={() => setCreateGroupOpen(true)}>⊞ <span>Nhóm mới</span></button><button type="button" className="cat-button primary" onClick={() => openCreate()}>＋ <span>Danh mục mới</span></button></div></header>
     <main className="cat-content">
-      <div className="cat-toolbar"><div className="cat-tabs"><button type="button" className={activeTab === 'expense' ? 'on expense' : ''} onClick={() => setActiveTab('expense')}>↑ <span>Chi tiêu</span><b>{expenseCount}</b></button><button type="button" className={activeTab === 'income' ? 'on income' : ''} onClick={() => setActiveTab('income')}>↓ <span>Thu nhập</span><b>{incomeCount}</b></button></div><label className="cat-search"><span aria-hidden="true">⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm danh mục..." /></label><label className="cat-hidden-toggle"><button type="button" className={`cat-switch ${showHidden ? 'on' : ''}`} role="switch" aria-checked={showHidden} onClick={() => setShowHidden((value) => !value)}><span /></button><span>Hiện mục đã ẩn ({categories.filter((category) => category.type === activeTab && !category.isVisible).length})</span></label></div>
+      <div className="cat-toolbar">{tabs}<label className="cat-search"><span aria-hidden="true">⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm danh mục..." /></label><label className="cat-hidden-toggle"><button type="button" className={`cat-switch ${showHidden ? 'on' : ''}`} role="switch" aria-checked={showHidden} onClick={() => setShowHidden((value) => !value)}><span /></button><span>Hiện mục đã ẩn ({categories.filter((category) => category.type === activeTab && !category.isVisible).length})</span></label></div>
       {error && <div className="cat-alert" role="alert">{error}<button type="button" onClick={() => setError('')}>×</button></div>}
       <div className="cat-split"><section className="cat-groups">{grouped.map(({ group, categories: groupCategories }) => { const hiddenCount = categories.filter((category) => category.type === activeTab && category.groupId === group.id && !category.isVisible).length; const groupTotal = categories.filter((category) => category.type === activeTab && category.groupId === group.id).length; const isCollapsed = collapsed.has(group.id); return <article className={`cat-group-card ${isCollapsed ? 'collapsed' : ''}`} key={group.id}><div className="cat-group-head"><div className="cat-group-icon" style={{ backgroundColor: group.color ?? '#64748b' }}><TransactionCategoryIcon icon={group.type === 'expense' ? 'shield' : 'briefcase'} size={18} color="#fff" /></div><div><h2>{group.name}</h2><p>{groupTotal} danh mục{hiddenCount > 0 ? ` · ${hiddenCount} đang ẩn` : ''}</p></div><span /><IconButton label="Sửa nhóm" onClick={(event) => { event.stopPropagation(); group.isDefault ? setCollapsed((current) => { const next = new Set(current); next.has(group.id) ? next.delete(group.id) : next.add(group.id); return next }) : setEditGroup(group) }}>•••</IconButton><IconButton label={isCollapsed ? 'Mở nhóm' : 'Thu gọn nhóm'} onClick={(event) => { event.stopPropagation(); setCollapsed((current) => { const next = new Set(current); next.has(group.id) ? next.delete(group.id) : next.add(group.id); return next }) }}>{isCollapsed ? '›' : '⌄'}</IconButton></div>{!isCollapsed && <div className="cat-tiles">{groupCategories.map((category) => <CategoryTile key={category.id} category={category} selected={selected?.id === category.id && editorMode === 'edit'} onSelect={() => openCategory(category)} onToggle={() => toggleVisibility.mutate(category.id)} onEdit={() => openCategory(category)} onDelete={() => void openDelete(category)} />)}<button type="button" className="cat-tile add" onClick={() => openCreate(group.id)}>＋ <span>Thêm vào {group.name}</span></button></div>}</article> })}<button type="button" className="cat-new-group" onClick={() => setCreateGroupOpen(true)}>⊞ <span>Tạo nhóm chi tiêu mới</span></button></section><aside className="cat-editor-desktop"><CategoryEditor mode={editorMode} category={selected} type={activeTab} defaultGroupId={createGroupId} groups={groups} onClose={() => setMobileEditorOpen(false)} onSaved={(category) => { if (category) setSelected(category); setEditorMode('edit'); setMobileEditorOpen(false) }} onDelete={(category) => void openDelete(category)} /></aside></div>
     </main>
@@ -215,6 +231,6 @@ export default function CategoriesPage() {
     {mobileEditorOpen && <dialog ref={editorDialogRef} className="cat-editor-dialog" onCancel={(event) => { event.preventDefault(); setMobileEditorOpen(false) }} onClose={() => setMobileEditorOpen(false)}><CategoryEditor mode={editorMode} category={selected} type={activeTab} defaultGroupId={createGroupId} groups={groups} onClose={() => setMobileEditorOpen(false)} onSaved={(category) => { if (category) setSelected(category); setEditorMode('edit'); setMobileEditorOpen(false) }} onDelete={(category) => void openDelete(category)} /></dialog>}
     {createGroupOpen && <Modal title="Tạo nhóm mới" onClose={() => setCreateGroupOpen(false)}><CategoryGroupForm mode="create" defaultType={activeTab} onClose={() => setCreateGroupOpen(false)} /></Modal>}
     {editGroup && <Modal title="Sửa nhóm" onClose={() => setEditGroup(null)}><CategoryGroupForm mode="edit" defaultValues={editGroup} onClose={() => setEditGroup(null)} /><button type="button" className="cat-modal-delete" disabled={deleteGroupMutation.isPending} onClick={() => { void handleDeleteGroup(editGroup); setEditGroup(null) }}>Xóa nhóm</button></Modal>}
-    {deleteCategory && <Modal title="Xóa danh mục" onClose={() => setDeleteCategory(null)}><DeleteCategoryDialog category={deleteCategory} transactionCount={deleteCount} allCategories={categories} onConfirm={confirmDelete} onCancel={() => setDeleteCategory(null)} isPending={deleteCategoryMutation.isPending} /></Modal>}
+    {deleteCategory && deleteUsage && <Modal title="Xóa danh mục" onClose={() => { if (!deleteCategoryMutation.isPending) setDeleteCategory(null) }}><DeleteCategoryDialog category={deleteCategory} usage={deleteUsage} error={deleteError} allCategories={categories} onConfirm={confirmDelete} onCancel={() => setDeleteCategory(null)} isPending={deleteCategoryMutation.isPending} /></Modal>}
   </div>
 }

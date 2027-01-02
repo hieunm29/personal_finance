@@ -137,8 +137,8 @@ export function useUpdateTransaction(id: string) {
 export function useDeleteTransaction() {
   const invalidate = useInvalidateTransactionData()
   return useMutation({
-    mutationFn: (id: string) =>
-      apiClient<null>(`/transactions/${id}`, { method: 'DELETE' }),
+    mutationFn: ({ id, stopSchedule }: { id: string; stopSchedule: boolean }) =>
+      apiClient<null>(`/transactions/${id}${stopSchedule ? '?stopSchedule=true' : ''}`, { method: 'DELETE' }),
     onSuccess: invalidate,
   })
 }

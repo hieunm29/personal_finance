@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { zValidator } from '@hono/zod-validator'
+import { zValidator } from '../middleware/validate'
 import * as reportService from '../services/reportService'
 
 type Variables = { userId: string }
@@ -25,11 +25,14 @@ function isOrderedDateRange({ startDate, endDate }: { startDate?: string; endDat
   return startDate === undefined ? endDate === undefined : endDate !== undefined && startDate <= endDate
 }
 
+const yearParam = z.string().transform(Number).pipe(z.number().int().min(1).max(9999))
+const monthParam = z.string().transform(Number).pipe(z.number().int().min(1).max(12))
+
 const overviewQuery = z.union([
   reportDateRangeQuery.refine(isOrderedDateRange, dateRangeMessage),
   z.object({
-    year: z.string().transform(Number).pipe(z.number().int().min(1).max(9999)),
-    month: z.string().transform(Number).pipe(z.number().int().min(1).max(12)),
+    year: yearParam,
+    month: monthParam,
     startDate: z.never().optional(),
     endDate: z.never().optional(),
   }),
@@ -109,10 +112,7 @@ app.get('/categories', zValidator('query', optionalReportDateRangeQuery.refine(i
 })
 
 // US-RPT-02: Transactions by Category (drill-down) — MUST be before /:id
-app.get('/categories/:categoryId/transactions', zValidator('query', z.object({
-  startDate: z.string().optional(),
-  endDate: z.string().optional(),
-})), async (c) => {
+app.get('/categories/:categoryId/transactions', zValidator('query', optionalReportDateRangeQuery.refine(isOrderedDateRange, dateRangeMessage)), async (c) => {
   const { categoryId } = c.req.param()
   const { startDate, endDate } = c.req.valid('query')
   const userId = c.get('userId')
@@ -139,8 +139,8 @@ app.get('/trend', zValidator('query', trendQuery), async (c) => {
 
 // US-RPT-04: Budget vs Actual
 app.get('/budget-comparison', zValidator('query', z.object({
-  year: z.string().transform(Number),
-  month: z.string().transform(Number),
+  year: yearParam,
+  month: monthParam,
 })), async (c) => {
   const { year, month } = c.req.valid('query')
   const userId = c.get('userId')
@@ -169,11 +169,9 @@ app.get('/asset-allocation', async (c) => {
 })
 
 // US-RPT-07: Top Expenses
-app.get('/top-expenses', zValidator('query', z.object({
-  startDate: z.string().optional(),
-  endDate: z.string().optional(),
+app.get('/top-expenses', zValidator('query', optionalReportDateRangeQuery.extend({
   limit: z.string().transform(Number).optional().default('10'),
-})), async (c) => {
+}).refine(isOrderedDateRange, dateRangeMessage)), async (c) => {
   const { startDate, endDate, limit } = c.req.valid('query')
   const userId = c.get('userId')
 
@@ -187,7 +185,7 @@ app.get('/top-expenses', zValidator('query', z.object({
 
 // US-RPT-08: Annual Summary
 app.get('/annual', zValidator('query', z.object({
-  year: z.string().transform(Number),
+  year: yearParam,
 })), async (c) => {
   const { year } = c.req.valid('query')
   const userId = c.get('userId')

@@ -67,7 +67,8 @@ export function useUpdateAsset() {
 export function useDeleteAsset() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (id: string) => apiClient<null>(`/assets/${id}`, { method: 'DELETE' }),
+    mutationFn: ({ id, removeHistory }: { id: string; removeHistory: boolean }) =>
+      apiClient<null>(`/assets/${id}?removeHistory=${removeHistory}`, { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ASSETS_KEY }),
   })
 }

@@ -1,6 +1,6 @@
 import { eq, and, gte, lte, sql, desc } from 'drizzle-orm'
 import { db } from '../db'
-import { transactions, wallets, categories, userProfiles } from '../db/schema'
+import { transactions, categories, userProfiles } from '../db/schema'
 import type {
   DashboardData,
   TopExpenseCategory,
@@ -11,6 +11,7 @@ import type {
 import { getBudgetProgress, getSafeToSpend } from './budgetService'
 import { vnClock } from '../lib/vnTime'
 import { getNetWorth } from './assetService'
+import { getRecentTransactions } from './transactionService'
 
 function getProfileId(authUserId: string): string {
   const p = db.select({ id: userProfiles.id }).from(userProfiles)
@@ -67,51 +68,6 @@ export function getDashboardData(authUserId: string, month: string): DashboardDa
     }
   })()
 
-  // Recent 5 transactions
-  const recentRows = db.select({
-    id: transactions.id,
-    userId: transactions.userId,
-    type: transactions.type,
-    amount: transactions.amount,
-    categoryId: transactions.categoryId,
-    walletId: transactions.walletId,
-    toWalletId: transactions.toWalletId,
-    date: transactions.date,
-    note: transactions.note,
-    isRecurring: transactions.isRecurring,
-    createdAt: transactions.createdAt,
-    updatedAt: transactions.updatedAt,
-    category: {
-      id: categories.id,
-      userId: categories.userId,
-      groupId: categories.groupId,
-      name: categories.name,
-      type: categories.type,
-      icon: categories.icon,
-      color: categories.color,
-      isVisible: categories.isVisible,
-      isDefault: categories.isDefault,
-      sortOrder: categories.sortOrder,
-      createdAt: categories.createdAt,
-    },
-    wallet: {
-      id: wallets.id,
-      userId: wallets.userId,
-      name: wallets.name,
-      type: wallets.type,
-      initialBalance: wallets.initialBalance,
-      isDefault: wallets.isDefault,
-      createdAt: wallets.createdAt,
-      updatedAt: wallets.updatedAt,
-    },
-  })
-  .from(transactions)
-  .leftJoin(categories, eq(transactions.categoryId, categories.id))
-  .leftJoin(wallets, eq(transactions.walletId, wallets.id))
-  .where(eq(transactions.userId, profileId))
-  .orderBy(desc(transactions.date), desc(transactions.createdAt))
-  .limit(5).all()
-
   // Top 5 expense categories this month
   const catRows = db.select({
     categoryId: transactions.categoryId,
@@ -142,12 +98,10 @@ export function getDashboardData(authUserId: string, month: string): DashboardDa
   }))
 
   // Monthly chart: last 6 months
-  const sixMonthsAgo = (() => {
-    const d = new Date()
-    d.setMonth(d.getMonth() - 5)
-    d.setDate(1)
-    return d.toLocaleDateString('sv')
-  })()
+  // Luôn dựng từ ngày 1: lùi tháng từ ngày 29-31 sẽ nhảy sang tháng kế.
+  const now = new Date()
+  const chartMonthStarts = Array.from({ length: 6 }, (_, index) =>
+    new Date(now.getFullYear(), now.getMonth() - (5 - index), 1).toLocaleDateString('sv'))
 
   const chartRows = db.select({
     type: transactions.type,
@@ -155,16 +109,11 @@ export function getDashboardData(authUserId: string, month: string): DashboardDa
     date: transactions.date,
   })
   .from(transactions)
-  .where(and(eq(transactions.userId, profileId), gte(transactions.date, sixMonthsAgo)))
+  .where(and(eq(transactions.userId, profileId), gte(transactions.date, chartMonthStarts[0])))
   .all()
 
-  const monthMap = new Map<string, { income: number; expense: number }>()
-  for (let i = 5; i >= 0; i--) {
-    const d = new Date()
-    d.setMonth(d.getMonth() - i)
-    d.setDate(1)
-    monthMap.set(d.toLocaleDateString('sv').substring(0, 7), { income: 0, expense: 0 })
-  }
+  const monthMap = new Map<string, { income: number; expense: number }>(
+    chartMonthStarts.map((start) => [start.substring(0, 7), { income: 0, expense: 0 }]))
 
   for (const row of chartRows) {
     const key = row.date.substring(0, 7)
@@ -186,7 +135,7 @@ export function getDashboardData(authUserId: string, month: string): DashboardDa
     prevMonthExpense,
     totalAssets: getDashboardTotalAssets(netWorthData),
     netWorth: netWorthData?.netWorth ?? null,
-    recentTransactions: recentRows as unknown as TransactionWithRelations[],
+    recentTransactions: getRecentTransactions(authUserId, 5) as unknown as TransactionWithRelations[],
     topExpenseCategories,
     monthlyChart,
     budgetProgress: (() => {

@@ -10,6 +10,7 @@ import type {
   TransactionFilter,
   UpdateTransactionInput,
 } from '@pf/shared'
+import { skipPastOccurrences } from './recurringService'
 
 type TransactionQueryFilter = Omit<TransactionAnalyticsFilter, 'page' | 'limit'>
 
@@ -45,6 +46,7 @@ const transactionSelect = {
   asset: { id: assets.id, name: assets.name, type: assets.type, currentValue: assets.currentValue },
   toAsset: { id: toAssets.id, name: toAssets.name, type: toAssets.type, currentValue: toAssets.currentValue },
   recurrenceInterval: recurringTemplates.interval,
+  recurrenceActive: recurringTemplates.isActive,
 }
 
 function walletReferences(filters: TransactionQueryFilter): { walletIds: string[]; assetIds: string[] } {
@@ -102,6 +104,10 @@ function matchesSearch(row: SearchableTransaction, search?: string): boolean {
   const amountValues = [String(row.amount), String(Math.round(row.amount / 100)), Math.round(row.amount / 100).toLocaleString('vi-VN')]
   return [row.note, row.category?.name, row.wallet?.name, row.asset?.name, row.toAsset?.name, ...amountValues]
     .some((value) => value?.toLocaleLowerCase().includes(needle))
+}
+
+export function getRecentTransactions(authUserId: string, limit: number) {
+  return buildTransactionQuery(getProfileId(authUserId), {}).limit(limit).all()
 }
 
 function getFilteredRows(authUserId: string, filters: TransactionQueryFilter) {
@@ -232,7 +238,7 @@ export function createTransaction(authUserId: string, data: CreateTransactionInp
         id: recurringTemplateId, userId: profileId, type: data.type, amount: data.amount,
         categoryId: data.categoryId, walletId: account.walletId, assetId: account.assetId,
         note: data.note ?? null, interval: data.recurrenceInterval!, startDate: data.date,
-        endDate: null, lastGeneratedDate: data.date, isActive: true,
+        endDate: null, lastGeneratedDate: skipPastOccurrences(data.date), isActive: true,
       }).run()
     }
     if (account.assetId && data.type !== 'transfer') updateAssetValueInTransaction(tx, profileId, account.assetId, assetDelta(data.type, data.amount))
@@ -332,7 +338,8 @@ export function exportTransactions(authUserId: string, filters: TransactionAnaly
     ['date', 'type', 'category', 'amount', 'wallet', 'note'].map(csvCell).join(','),
     ...rows.map((row) => [row.date, row.type, row.category?.name ?? 'Không phân loại', row.amount / 100, row.toAsset ? `${row.asset?.name ?? ''} → ${row.toAsset.name}` : row.wallet?.name ?? row.asset?.name ?? '', row.note].map(csvCell).join(',')),
   ]
-  return lines.join('\r\n') + '\r\n'
+  // BOM để Excel đọc đúng tiếng Việt.
+  return '\uFEFF' + lines.join('\r\n') + '\r\n'
 }
 
 export function updateTransaction(authUserId: string, id: string, data: UpdateTransactionInput) {
@@ -345,44 +352,69 @@ export function updateTransaction(authUserId: string, id: string, data: UpdateTr
   const nextTarget = data.toWalletId !== undefined ? assertTargetWallet(profileId, data.toWalletId) : existing.toWalletId
   if (existing.type !== 'transfer' && nextTarget) throw Object.assign(new Error('Target wallet is only valid for transfers'), { status: 400 })
   const nextAmount = data.amount ?? existing.amount
-  const existingTemplate = existing.recurringTemplateId
-    ? db.select().from(recurringTemplates).where(eq(recurringTemplates.id, existing.recurringTemplateId)).get()
-    : null
-  const nextRecurring = data.isRecurring ?? existing.isRecurring
-  const nextInterval = data.recurrenceInterval ?? existingTemplate?.interval ?? null
-  if (nextRecurring && !nextInterval) throw Object.assign(new Error('Vui lòng chọn chu kỳ lặp lại'), { status: 400 })
-  const nextTemplateId = nextRecurring ? (existing.recurringTemplateId ?? crypto.randomUUID()) : null
   const nextCategoryId = data.categoryId ?? existing.categoryId
+  const nextDate = data.date ?? existing.date
+  const nextNote = data.note !== undefined ? data.note : existing.note
+  const template = existing.recurringTemplateId
+    ? db.select().from(recurringTemplates)
+      .where(and(eq(recurringTemplates.id, existing.recurringTemplateId), eq(recurringTemplates.userId, profileId))).get()
+    : undefined
+  const content = { amount: nextAmount, categoryId: nextCategoryId, walletId: nextAccount.walletId, assetId: nextAccount.assetId, note: nextNote }
+
+  // Sửa một kỳ chỉ sửa giao dịch đó; lịch chỉ đổi khi người dùng nói rõ (bật, tắt, đổi chu kỳ, áp dụng cho kỳ sau).
+  let nextRecurring = existing.isRecurring
+  let nextTemplateId = existing.recurringTemplateId
+  let templateUpdates: Partial<typeof recurringTemplates.$inferInsert> = {}
+  let newTemplate: typeof recurringTemplates.$inferInsert | null = null
+  if (data.isRecurring === false) {
+    nextRecurring = false
+    nextTemplateId = null
+    if (template?.isActive) templateUpdates = { isActive: false }
+  } else if (data.isRecurring && !template?.isActive) {
+    const interval = data.recurrenceInterval ?? template?.interval
+    if (!interval) throw Object.assign(new Error('Vui lòng chọn chu kỳ lặp lại'), { status: 400 })
+    nextRecurring = true
+    nextTemplateId = existing.recurringTemplateId ?? crypto.randomUUID()
+    if (template) {
+      const lastGeneratedDate = skipPastOccurrences(nextDate, template.lastGeneratedDate)
+      templateUpdates = { ...content, interval, isActive: true, lastGeneratedDate }
+      // Ngày kết thúc đã qua sẽ khiến job dừng lịch ngay.
+      if (template.endDate && template.endDate <= lastGeneratedDate) templateUpdates.endDate = null
+    } else {
+      newTemplate = {
+        id: nextTemplateId, userId: profileId, type: existing.type, ...content, interval,
+        startDate: nextDate, endDate: null, lastGeneratedDate: skipPastOccurrences(nextDate), isActive: true,
+      }
+    }
+  } else if (template?.isActive) {
+    if (data.applyToFuture) templateUpdates = { ...content }
+    if (data.recurrenceInterval && data.recurrenceInterval !== template.interval) {
+      templateUpdates.interval = data.recurrenceInterval
+      templateUpdates.lastGeneratedDate = skipPastOccurrences(template.lastGeneratedDate)
+    }
+  }
+
   db.transaction((tx) => {
     if (existing.assetId && existing.type !== 'transfer') updateAssetValueInTransaction(tx, profileId, existing.assetId, -assetDelta(existing.type, existing.amount))
-    tx.update(transactions).set({ amount: nextAmount, categoryId: nextCategoryId, walletId: nextAccount.walletId, assetId: nextAccount.assetId, recurringTemplateId: nextTemplateId, toWalletId: nextTarget, date: data.date ?? existing.date, note: data.note !== undefined ? data.note : existing.note, isRecurring: nextRecurring, updatedAt: sql`(datetime('now'))` }).where(eq(transactions.id, id)).run()
+    tx.update(transactions).set({ ...content, recurringTemplateId: nextTemplateId, toWalletId: nextTarget, date: nextDate, isRecurring: nextRecurring, updatedAt: sql`(datetime('now'))` }).where(eq(transactions.id, id)).run()
     if (nextAccount.assetId && existing.type !== 'transfer') updateAssetValueInTransaction(tx, profileId, nextAccount.assetId, assetDelta(existing.type, nextAmount))
-    if (nextTemplateId) {
-      if (existingTemplate) {
-        tx.update(recurringTemplates).set({
-          amount: nextAmount, categoryId: nextCategoryId, walletId: nextAccount.walletId, assetId: nextAccount.assetId,
-          note: data.note !== undefined ? data.note : existingTemplate.note, interval: nextInterval!,
-          isActive: true,
-        }).where(eq(recurringTemplates.id, nextTemplateId)).run()
-      } else {
-        tx.insert(recurringTemplates).values({
-          id: nextTemplateId, userId: profileId, type: existing.type, amount: nextAmount, categoryId: nextCategoryId,
-          walletId: nextAccount.walletId, assetId: nextAccount.assetId, note: data.note !== undefined ? data.note : existing.note,
-          interval: nextInterval!, startDate: data.date ?? existing.date, endDate: null,
-          lastGeneratedDate: data.date ?? existing.date, isActive: true,
-        }).run()
-      }
-    } else if (existingTemplate) {
-      tx.update(recurringTemplates).set({ isActive: false }).where(eq(recurringTemplates.id, existingTemplate.id)).run()
+    if (newTemplate) tx.insert(recurringTemplates).values(newTemplate).run()
+    else if (template && Object.keys(templateUpdates).length > 0) {
+      tx.update(recurringTemplates).set(templateUpdates).where(eq(recurringTemplates.id, template.id)).run()
     }
   })
   return getTransactionById(authUserId, id)
 }
 
-export function deleteTransaction(authUserId: string, id: string) {
+/** `scheduleRunning`: lịch của giao dịch này còn chạy sau khi xóa. */
+export function deleteTransaction(authUserId: string, id: string, { stopSchedule = false } = {}): { scheduleRunning: boolean } {
   const profileId = getProfileId(authUserId)
   const existing = db.select().from(transactions).where(and(eq(transactions.id, id), eq(transactions.userId, profileId))).get()
   if (!existing) throw Object.assign(new Error('Transaction not found'), { status: 404 })
+  const template = existing.recurringTemplateId
+    ? db.select({ id: recurringTemplates.id, isActive: recurringTemplates.isActive }).from(recurringTemplates)
+      .where(and(eq(recurringTemplates.id, existing.recurringTemplateId), eq(recurringTemplates.userId, profileId))).get()
+    : undefined
   db.transaction((tx) => {
     if (existing.type === 'transfer') {
       // Hoàn lại cả hai phía: nguồn được cộng lại, đích bị trừ lại.
@@ -391,9 +423,10 @@ export function deleteTransaction(authUserId: string, id: string) {
     } else if (existing.assetId) {
       updateAssetValueInTransaction(tx, profileId, existing.assetId, -assetDelta(existing.type, existing.amount))
     }
-    if (existing.recurringTemplateId) {
-      tx.update(recurringTemplates).set({ isActive: false }).where(eq(recurringTemplates.id, existing.recurringTemplateId)).run()
+    if (template && stopSchedule) {
+      tx.update(recurringTemplates).set({ isActive: false }).where(eq(recurringTemplates.id, template.id)).run()
     }
     tx.delete(transactions).where(eq(transactions.id, id)).run()
   })
+  return { scheduleRunning: !stopSchedule && !!template?.isActive }
 }

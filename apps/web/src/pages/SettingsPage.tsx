@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { z } from 'zod'
 import {
   updateProfileSchema,
   changePasswordSchema,
@@ -13,12 +14,13 @@ import {
 } from '@pf/shared'
 import { authClient } from '../lib/auth-client'
 import { apiClient } from '../services/apiClient'
+import { formatGoldPriceInput, goldPriceToInput, goldPriceUpdate } from '../utils/gold'
 
 // ─── Profile Section ───────────────────────────────────────
 
-const profileFormSchema = updateProfileSchema.omit({ goldPricePerLuong: true })
+const profileFormSchema = updateProfileSchema.omit({ goldPricePerLuong: true }).extend({ goldPrice: z.string() })
 
-type ProfileFormValues = Omit<UpdateProfileInput, 'goldPricePerLuong'>
+type ProfileFormValues = Omit<UpdateProfileInput, 'goldPricePerLuong'> & { goldPrice: string }
 
 function ProfileSection() {
   const queryClient = useQueryClient()
@@ -33,6 +35,7 @@ function ProfileSection() {
   const {
     register,
     handleSubmit,
+    setError,
     formState: { errors, isSubmitting },
   } = useForm<ProfileFormValues>({
     resolver: zodResolver(profileFormSchema),
@@ -40,16 +43,24 @@ function ProfileSection() {
       displayName: data?.data.displayName ?? '',
       currency: data?.data.currency as 'VND' | 'USD' | 'EUR' | undefined,
       theme: data?.data.theme as 'light' | 'dark' | 'system' | undefined,
+      goldPrice: goldPriceToInput(data?.data.goldPricePerLuong),
     },
   })
 
   const onSubmit = async (formData: ProfileFormValues) => {
     setSaveStatus('idle')
+    const goldPrice = goldPriceUpdate(formData.goldPrice, data?.data.goldPricePerLuong)
+    if (goldPrice.error) {
+      setError('goldPrice', { message: goldPrice.error }, { shouldFocus: true })
+      return
+    }
+
     try {
       const normalizedDisplayName = formData.displayName?.trim()
       const payload: UpdateProfileInput = {
         currency: formData.currency,
         theme: formData.theme,
+        goldPricePerLuong: goldPrice.goldPricePerLuong,
       }
 
       if (normalizedDisplayName) {
@@ -73,6 +84,8 @@ function ProfileSection() {
   if (isPending) {
     return <div className="text-sm text-gray-400">Đang tải...</div>
   }
+
+  const goldPriceField = register('goldPrice')
 
   return (
     <section className="rounded-lg bg-white p-6 shadow-sm">
@@ -112,6 +125,7 @@ function ProfileSection() {
           <select
             id="currency"
             {...register('currency')}
+            aria-describedby="currency-hint"
             className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
           >
             {CURRENCIES.map((c) => (
@@ -120,6 +134,28 @@ function ProfileSection() {
               </option>
             ))}
           </select>
+          <p id="currency-hint" className="mt-1 text-sm text-gray-500">Chỉ đổi ký hiệu tiền tệ. Số tiền giữ nguyên, không quy đổi theo tỷ giá.</p>
+        </div>
+
+        <div>
+          <label htmlFor="goldPrice" className="block text-sm font-medium text-gray-700">
+            Giá vàng (mỗi lượng)
+          </label>
+          <input
+            id="goldPrice"
+            type="text"
+            inputMode="numeric"
+            {...goldPriceField}
+            onChange={(event) => {
+              event.target.value = formatGoldPriceInput(event.target.value)
+              void goldPriceField.onChange(event)
+            }}
+            className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+            placeholder="VD: 120.000.000"
+          />
+          {errors.goldPrice && (
+            <p className="mt-1 text-sm text-red-600">{errors.goldPrice.message}</p>
+          )}
         </div>
 
         <div className="flex items-center gap-3">
@@ -165,7 +201,7 @@ function ChangePasswordSection() {
     const { error } = await authClient.changePassword({
       currentPassword: data.currentPassword,
       newPassword: data.newPassword,
-      revokeOtherSessions: false,
+      revokeOtherSessions: true,
     })
 
     if (error) {
@@ -240,13 +276,13 @@ function ChangePasswordSection() {
           <button
             type="submit"
             disabled={isSubmitting}
-            className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50"
+            className="shrink-0 rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isSubmitting ? 'Đang đổi...' : 'Đổi mật khẩu'}
           </button>
 
           {success && (
-            <span className="text-sm text-green-600">Đổi mật khẩu thành công</span>
+            <span className="text-sm text-green-600">Đổi mật khẩu thành công. Các thiết bị khác đã được đăng xuất.</span>
           )}
         </div>
       </form>

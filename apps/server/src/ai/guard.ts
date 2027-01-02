@@ -35,13 +35,51 @@ export type GuardVerdict =
 
 const succeeded = (log: ToolCallRecord[], ...names: string[]) => log.some((call) => names.includes(call.name) && call.ok)
 
+// Không dùng \b: nó coi chữ có dấu ("đã", "về") là ranh giới từ nên bắt sai.
+const SENTENCE_BREAK = /\n+|(?<=[.!?;…])\s+/
+const MOVE_VERB = /(đã|vừa)\s+(chuyển|rút|nộp|nạp)/i
+const SENT_TO_SOMEONE = /(đã|vừa)\s+chuyển(?!\p{L}).*(?<!\p{L})cho(?!\p{L})/iu
+const BETWEEN_ACCOUNTS = /→|⇄|->|(?<!\p{L})(sang|vào|về|giữa|đến|tới|(?<!hôm\s)qua)(?!\p{L})/iu
+/** Số kèm đơn vị tiền ("2.000.000đ", "2tr"); không có đơn vị thì phải có phân cách hàng nghìn ("500.000") hoặc từ 5 chữ số. */
+const AMOUNT = /(\d+(?:[.,]\d+)*)(?:\s?(đồng|đ|₫|vnđ|vnd|k|nghìn|ngàn|triệu|tr|củ|tỷ|tỉ)(?!\p{L}))?/giu
+const BARE_AMOUNT = /^(\d{1,3}([.,]\d{3})+|\d{5,})$/
+const DONG_UNIT = /^(đồng|đ|₫|vnđ|vnd)$/i
+const EXPENSE_SUMMARY = /^(Đã ghi:\s*)?Chi\s/
+
+/** Các số tiền trong câu, dạng chuỗi chữ số. Đơn vị không phải đồng ("2tr", "500k") được giữ lại nên không khớp khoản nào. */
+const amountsIn = (text: string): string[] =>
+  [...text.matchAll(AMOUNT)]
+    .filter(([, number, unit]) => unit !== undefined || BARE_AMOUNT.test(number))
+    .map(([, number, unit]) => number.replace(/[.,]/g, '') + (unit && !DONG_UNIT.test(unit) ? unit.toLowerCase() : ''))
+
+/**
+ * "Đã chuyển 2.000.000đ cho mẹ" là khoản chi, không phải chuyển khoản giữa hai tài khoản. Chỉ hợp lệ khi
+ * MỌI câu nói đã chuyển tiền đều gửi cho người khác, với số tiền đúng bằng khoản chi đã ghi trong lượt.
+ */
+function isRecordedExpense(reply: string, log: ToolCallRecord[]): boolean {
+  const recorded = new Set(
+    log
+      .filter((call) => call.ok && call.name === 'create_transaction' && EXPENSE_SUMMARY.test(call.summary ?? ''))
+      // Chỉ số đầu tiên là số tiền của khoản; tên danh mục phía sau cũng có thể chứa số.
+      .flatMap((call) => amountsIn(call.summary!).slice(0, 1)),
+  )
+  return reply
+    .split(SENTENCE_BREAK)
+    .filter((sentence) => MOVE_VERB.test(sentence))
+    .every((sentence) => {
+      const amounts = amountsIn(sentence)
+      return SENT_TO_SOMEONE.test(sentence) && !BETWEEN_ACCOUNTS.test(sentence) &&
+        amounts.length > 0 && amounts.every((amount) => recorded.has(amount))
+    })
+}
+
 /** Câu khẳng định nào chưa có tool thật đứng sau? */
 function unbackedClaim(reply: string, log: ToolCallRecord[]): 'write' | 'transfer' | 'undo' | 'remember' | 'forget' | null {
   if (MEMORY_CLAIM.test(reply) && !succeeded(log, 'remember_fact')) return 'remember'
   if (FORGET_CLAIM.test(reply) && !succeeded(log, 'forget_fact')) return 'forget'
   if (WRITE_CLAIM.test(reply) && !succeeded(log, 'create_transaction')) return 'write'
   if (SAVE_CLAIM.test(reply) && !succeeded(log, 'create_transaction', 'remember_fact')) return 'write'
-  if (TRANSFER_CLAIM.test(reply) && !succeeded(log, 'create_transfer')) return 'transfer'
+  if (TRANSFER_CLAIM.test(reply) && !succeeded(log, 'create_transfer') && !isRecordedExpense(reply, log)) return 'transfer'
   if (UNDO_CLAIM.test(reply) && !succeeded(log, 'undo_last_action')) return 'undo'
   if (DELETE_CLAIM.test(reply) && !succeeded(log, 'undo_last_action', 'forget_fact')) return 'undo'
   return null
@@ -67,6 +105,17 @@ const BLOCKED_REPLY = {
   forget: 'Xin lỗi, mình CHƯA quên được điều này. Bạn nhắn lại giúp mình nhé.',
 }
 
+/** Đã ghi được khoản nào rồi thì lời nhắc không được bảo ghi nữa, nếu không một khoản sẽ bị ghi hai lần. */
+function retryNudge(claim: keyof typeof RETRY_NUDGE, log: ToolCallRecord[]): string {
+  const recorded = log.filter((call) => call.ok && call.name.startsWith('create_'))
+  if ((claim !== 'write' && claim !== 'transfer') || recorded.length === 0) return RETRY_NUDGE[claim]
+  return [
+    'Câu trả lời của bạn không khớp với những gì đã làm. Các khoản sau ĐÃ được ghi trong lượt này:',
+    ...recorded.map((call) => `- ${call.summary ?? call.name}`),
+    'KHÔNG ghi lại các khoản này. Hãy viết lại câu trả lời cho đúng với các khoản đó; chỉ gọi tool nếu còn khoản khác chưa ghi.',
+  ].join('\n')
+}
+
 export interface CheckOptions {
   /**
    * Lượt chỉ được ĐỀ XUẤT (tin có ảnh: không có tool ghi). Số tiền được đọc từ ảnh nên không cần tool
@@ -80,7 +129,7 @@ const PROPOSAL_NUDGE = 'Lượt này chỉ được ĐỀ XUẤT: bạn không c
 
 export function checkReply(reply: string, log: ToolCallRecord[], options: CheckOptions = {}): GuardVerdict {
   const claim = unbackedClaim(reply, log)
-  if (claim) return { action: 'retry', nudge: options.proposalOnly ? PROPOSAL_NUDGE : RETRY_NUDGE[claim] }
+  if (claim) return { action: 'retry', nudge: options.proposalOnly ? PROPOSAL_NUDGE : retryNudge(claim, log) }
   if (options.proposalOnly) return { action: 'accept' }
   const usedAnyDataTool = log.some((call) => call.ok && (READ_TOOLS.has(call.name) || WRITE_TOOLS.has(call.name)))
   if (MONEY_AMOUNT.test(reply) && !usedAnyDataTool) {
@@ -93,10 +142,44 @@ export function checkReply(reply: string, log: ToolCallRecord[], options: CheckO
   return { action: 'accept' }
 }
 
+/**
+ * Liệt kê những gì tool GHI đã làm thật trong lượt, hoặc null nếu chưa ghi gì. Dùng thay cho các câu
+ * báo lỗi "thử lại / nhắn lại": người dùng làm theo sẽ khiến một khoản bị ghi hai lần.
+ */
+export function describeWrites(log: ToolCallRecord[]): string | null {
+  const writes = log.filter((call) => call.ok && WRITE_TOOLS.has(call.name))
+  if (writes.length === 0) return null
+  // "hoàn tác" chỉ xóa giao dịch/chuyển khoản, nên chỉ gợi ý khi việc cuối cùng là create_*.
+  const undoHint = writes[writes.length - 1].name.startsWith('create_') ? ' Gõ *hoàn tác* nếu sai.' : ''
+  return [
+    'Những việc này đã xong:',
+    ...writes.map((call) => `- ${call.summary ?? call.name}`),
+    `Bạn đừng gửi lại các mục trên nhé; mục nào không có ở đây thì chưa được thực hiện.${undoHint}`,
+  ].join('\n')
+}
+
 /** Sau khi đã thử lại mà vẫn vi phạm: chỉ chặn cứng các câu NÓI ĐÃ GHI/HOÀN TÁC/NHỚ/QUÊN mà không có thật. */
 export function finalizeReply(reply: string, log: ToolCallRecord[]): string {
   const claim = unbackedClaim(reply, log)
-  return claim ? BLOCKED_REPLY[claim] : reply
+  return claim ? describeWrites(log) ?? BLOCKED_REPLY[claim] : reply
+}
+
+/**
+ * Thêm dòng cảnh báo cho mỗi tài khoản có khoản chi trong lượt mà số dư cuối lượt bị âm, không phụ thuộc
+ * model có nhắc hay không. Hoàn tác thì khoản trước đó không còn, nên chỉ xét các lần gọi sau nó.
+ */
+export function withBalanceWarnings(reply: string, log: ToolCallRecord[]): string {
+  const lastUndo = log.map((call) => call.ok && call.name === 'undo_last_action').lastIndexOf(true)
+  const accounts = new Map<string, { balanceVnd: number; spent: boolean }>()
+  for (const call of log.slice(lastUndo + 1)) {
+    for (const { account, balanceVnd, spent } of call.balances ?? []) {
+      accounts.set(account, { balanceVnd, spent: spent || (accounts.get(account)?.spent ?? false) })
+    }
+  }
+  const warnings = [...accounts]
+    .filter(([, { balanceVnd, spent }]) => spent && balanceVnd < 0)
+    .map(([name, { balanceVnd }]) => `Lưu ý: số dư ${name} đang âm (−${Math.abs(balanceVnd).toLocaleString('vi-VN')}đ).`)
+  return [reply, ...warnings].join('\n')
 }
 
 /**

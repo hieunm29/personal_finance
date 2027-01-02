@@ -233,7 +233,7 @@
 .tx-dialog-body { padding: 20px 24px; }
 .tx-delete-dialog .tx-dialog-body { display: grid; gap: 20px; }
 .tx-delete-dialog p { margin: 0; color: var(--tx-muted); }
-.tx-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.tx-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .tx-error { color: var(--tx-expense); font-size: 13px; }
 .tx-export-error { margin: -8px 0 0; text-align: right; }
 

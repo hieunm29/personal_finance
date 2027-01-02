@@ -1,17 +1,13 @@
 import { Hono } from 'hono'
-import { zValidator } from '@hono/zod-validator'
-import { z } from 'zod'
+import { zValidator } from '../middleware/validate'
+import { budgetFilterSchema } from '@pf/shared'
 import { getDashboardData } from '../services/dashboardService'
 
 type Variables = { userId: string }
 
 const app = new Hono<{ Variables: Variables }>()
 
-const querySchema = z.object({
-  month: z.string().regex(/^\d{4}-\d{2}$/).optional(),
-})
-
-app.get('/', zValidator('query', querySchema), (c) => {
+app.get('/', zValidator('query', budgetFilterSchema.partial()), (c) => {
   const { month } = c.req.valid('query')
   const currentMonth = new Date().toLocaleDateString('sv').substring(0, 7)
   const result = getDashboardData(c.get('userId'), month ?? currentMonth)

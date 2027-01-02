@@ -23,12 +23,12 @@ Các API nằm sau middleware session, chỉ truy cập bản ghi của chủ t�
 | GET | `/api/transactions/export` | CSV toàn bộ kết quả lọc |
 | GET | `/api/transactions/:id` | Chi tiết giao dịch thuộc người dùng hiện tại |
 | POST | `/api/transactions` | Tạo giao dịch, tùy chọn tạo lịch lặp |
-| PUT | `/api/transactions/:id` | Sửa giao dịch, giữ nguyên loại thu/chi |
-| DELETE | `/api/transactions/:id` | Xóa giao dịch, hoàn lại ảnh hưởng đến số dư ngân hàng |
+| PUT | `/api/transactions/:id` | Sửa giao dịch, giữ nguyên loại thu/chi. Chỉ đổi lịch lặp khi bật, tắt, đổi chu kỳ hoặc gửi `applyToFuture` |
+| DELETE | `/api/transactions/:id` | Xóa giao dịch, hoàn lại ảnh hưởng đến số dư ngân hàng. Lịch lặp vẫn chạy, trừ khi gửi `?stopSchedule=true` |
 
 Bộ lọc dùng chung: `type`, `categoryId`, `walletId`, `walletIds` (danh sách phân cách bằng dấu phẩy), `dateFrom`, `dateTo`, `amountFrom`, `amountTo`, `search`. `page` và `limit` chỉ có ý nghĩa với danh sách. Ví ngân hàng dùng định danh `asset-<uuid>`.
 
-POST/PUT hỗ trợ `isRecurring` và `recurrenceInterval` (`weekly`, `monthly`, `yearly`). Số tiền và tham chiếu danh mục/ví được kiểm tra phía server. Thay đổi giao dịch và thay đổi số dư nằm trong cùng transaction SQLite.
+POST/PUT hỗ trợ `isRecurring` và `recurrenceInterval` (`weekly`, `monthly`, `yearly`). PUT nhận thêm `applyToFuture`. Giao dịch trả về có `recurrenceActive` (`null` khi không có lịch). Số tiền và tham chiếu danh mục/ví được kiểm tra phía server. Thay đổi giao dịch và thay đổi số dư nằm trong cùng transaction SQLite.
 
 ## Kiểm chứng
 
@@ -36,7 +36,16 @@ Kiểm thử API dùng SQLite tạm, gồm phân quyền, tổng hợp vượt p
 
 ## Giao dịch định kỳ
 
-`POST/GET /api/recurring`, `GET/PUT/DELETE /api/recurring/:id` và `POST /api/recurring/generate` quản lý lịch và tạo các kỳ đến hạn. Alias `/api/recurring-templates` được hỗ trợ. Khi bật lặp trong form giao dịch, server tạo bản ghi đầu tiên và lịch trong cùng transaction. Chỉnh sửa cập nhật lịch; tắt lặp hoặc xóa giao dịch sẽ dừng lịch liên kết. Worker chạy mỗi giờ khi server hoạt động; endpoint generate phục vụ tạo ngay. Các kỳ bị bỏ lỡ được tạo bù theo ngày đến hạn, không trùng; ngày cuối tháng và năm nhuận được giữ theo ngày bắt đầu.
+`POST/GET /api/recurring`, `GET/PUT/DELETE /api/recurring/:id` và `POST /api/recurring/generate` quản lý lịch và tạo các kỳ đến hạn. Alias `/api/recurring-templates` được hỗ trợ. Khi bật lặp trong form giao dịch, server tạo bản ghi đầu tiên và lịch trong cùng transaction.
+
+- Sửa một kỳ chỉ sửa giao dịch đó; lịch và các kỳ khác không đổi, lịch đã dừng vẫn dừng.
+- `applyToFuture: true` trên lịch đang chạy: lịch lấy số tiền, danh mục, tài khoản và ghi chú của giao dịch. Kỳ đã ghi và ngày của lịch giữ nguyên.
+- Đổi chu kỳ trên lịch đang chạy: chỉ chu kỳ của lịch đổi, tính từ sau hôm nay.
+- `isRecurring: false`: dừng lịch. `isRecurring: true` khi lịch không chạy: chạy lại chính lịch cũ (hoặc tạo lại nếu không còn) với nội dung của giao dịch.
+- Xóa một kỳ: lịch chạy tiếp và kỳ đó không được ghi lại; `stopSchedule=true` thì dừng lịch. Hoàn tác qua bot cũng chỉ xóa giao dịch và báo nếu lịch còn chạy.
+- Bật lặp trên giao dịch ngày cũ, bật lại lịch đã dừng hoặc đổi chu kỳ chỉ ghi các kỳ sau hôm nay, không ghi bù. Riêng `POST /api/recurring` với `startDate` cũ vẫn ghi từ ngày đó.
+
+Worker chạy mỗi giờ khi server hoạt động; endpoint generate phục vụ tạo ngay. Lịch đang chạy được tạo bù các kỳ bị bỏ lỡ (ví dụ khi server tắt) theo ngày đến hạn, không trùng; ngày cuối tháng và năm nhuận được giữ theo ngày bắt đầu.
 
 ## Migration và vận hành
 

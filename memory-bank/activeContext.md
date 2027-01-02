@@ -2,11 +2,26 @@
 
 ## Trọng tâm Công việc Hiện tại
 **Giai đoạn:** Phase 1 MVP — Budget Planner (US-BUD-01→07) vừa hoàn thành + Dashboard budget integration bug fix.
-**Tiếp theo:** Đợt 2 theo `doc/10.dot2_plan.md` — Bước 1 (PWA) xong, chưa commit; tiếp theo Bước 2 (tin thoại Zalo).
+**Tiếp theo:** Đợt 2 theo `doc/10.dot2_plan.md` — Bước 1 (PWA) xong; tiếp theo Bước 2 (tin thoại Zalo).
 
 ---
 
-## Các Thay đổi Gần đây (2026-11-27) — Đợt 2, Bước 1: PWA (chưa commit)
+## Các Thay đổi Gần đây (2027-01-01) — Sửa checklist lỗi, 7 gói (PR 2)
+- **Phạm vi:** 7 gói, mỗi gói một commit trên PR 2; chi tiết từng lỗi nằm trong mô tả PR. Test từ 106 lên 291.
+- **Quyết định:**
+  - Xóa danh mục chạy trong một DB transaction; hạn mức đi theo danh mục thay thế (cùng tháng thì cộng vào). Tài khoản còn giao dịch thì không xóa được (409).
+  - `asset_history` là giá trị tại **ngày ghi**, không bao giờ ghi lùi vào tháng cũ. Mọi đường tạo hoặc đổi giá trị tài sản phải ghi một mốc. Migration `0007` bổ sung dữ liệu cũ, tự chạy khi deploy.
+  - Định kỳ: sửa hoặc xóa một kỳ chỉ tác động kỳ đó, trừ khi người dùng chọn khác (`applyToFuture`, `stopSchedule`). Bật lịch không ghi bù; lịch đang chạy mà máy chủ tắt thì vẫn ghi bù.
+  - Lỗi zod đi qua `middleware/validate.ts`, trả câu tiếng Việt.
+  - Production, và dev có `PUBLIC_BASE_URL` là https (mở qua tunnel), chỉ cho đăng ký tài khoản đầu tiên, mở lại bằng `ALLOW_SIGNUP=true`. Đổi mật khẩu đăng xuất mọi thiết bị khác; đã tắt `cookieCache`.
+  - (Gói 7, 2027-01-02) Số dư được phép âm khi ghi chi tiêu, có cảnh báo trên form và trong tin bot. Đổi tiền tệ chỉ đổi ký hiệu. Lãi tiết kiệm dồn theo ngày, dừng ở ngày đáo hạn, không đổi tài sản ròng. Tài sản không có giá vốn thì không có lãi/lỗ.
+  - (Gói 7) Xóa tài sản: người dùng chọn giữ hay xóa phần của nó trong lịch sử; phần giữ lại nằm ở bảng của migration `0008`.
+- **Còn chờ người dùng:** đổi mật khẩu Postgres từng bị lộ.
+- **Chưa kiểm tra:** AI và Zalo thật, mở CSV bằng Excel, deploy thật.
+
+---
+
+## Các Thay đổi Gần đây (2026-11-27) — Đợt 2, Bước 1: PWA
 - **Kế hoạch Đợt 2:** `doc/10.dot2_plan.md` (PWA → giọng nói → ảnh hóa đơn 7 ngày → thông báo Zalo → sổ chung). `zalo:send-test` đã đạt: bot gửi tin chủ động được.
 - **Đã làm:** `apps/web/public/` (manifest + icon), meta iOS trong `index.html`, đệm safe-area chỉ cộng thêm (`max(cũ, env(...))`), cache tĩnh production qua `middleware/staticCache.ts` (`mountWebDist`), phiên better-auth 30 ngày.
 - **Quyết định:**

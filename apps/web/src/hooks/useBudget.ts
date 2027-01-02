@@ -11,6 +11,7 @@ import {
   type BudgetOverview,
 } from '@pf/shared'
 import { apiClient } from '../services/apiClient'
+import { invalidateBudgetData } from '../utils/invalidate'
 
 export function useBudget(month: string, options?: { enabled?: boolean }) {
   return useQuery({
@@ -60,12 +61,7 @@ export function useUpsertBudget() {
   return useMutation({
     mutationFn: (data: CreateBudgetInput) =>
       apiClient<{ data: unknown }>('/budgets', { method: 'POST', body: data }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.budgets })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.budgetProgress })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.budgetHistory })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.dashboard })
-    },
+    onSuccess: () => invalidateBudgetData(queryClient),
   })
 }
 
@@ -74,11 +70,7 @@ export function useUpdateBudget() {
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: UpdateBudgetInput }) =>
       apiClient<{ data: unknown }>(`/budgets/${id}`, { method: 'PUT', body: data }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.budgets })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.budgetProgress })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.budgetHistory })
-    },
+    onSuccess: () => invalidateBudgetData(queryClient),
   })
 }
 
@@ -86,11 +78,7 @@ export function useDeleteBudget() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => apiClient<null>(`/budgets/${id}`, { method: 'DELETE' }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.budgets })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.budgetProgress })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.budgetHistory })
-    },
+    onSuccess: () => invalidateBudgetData(queryClient),
   })
 }
 
@@ -99,10 +87,6 @@ export function useCopyPreviousBudget() {
   return useMutation({
     mutationFn: (data: CopyPreviousBudgetInput) =>
       apiClient<{ data: unknown }>('/budgets/copy-previous', { method: 'POST', body: data }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.budgets })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.budgetProgress })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.budgetHistory })
-    },
+    onSuccess: () => invalidateBudgetData(queryClient),
   })
 }

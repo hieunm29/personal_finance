@@ -61,14 +61,12 @@ function safeEqual(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right)
 }
 
-/** Trả true nếu message_id này CHƯA từng xử lý (và đánh dấu đã xử lý). */
+const STORAGE_ERROR_TEXT = 'Hệ thống đang gặp lỗi nên mình chưa xử lý được tin vừa rồi. Bạn gửi lại sau ít phút giúp mình nhé.'
+
+/** Trả true nếu message_id này CHƯA từng xử lý (và đánh dấu đã xử lý). Lỗi DB được ném ra. */
 function markProcessed(messageId: string): boolean {
-  try {
-    db.insert(zaloProcessedMessages).values({ messageId }).run()
-    return true
-  } catch {
-    return false // trùng khóa chính → Zalo gửi lại webhook cũ
-  }
+  // Trùng khóa chính (Zalo gửi lại webhook cũ) thì không chèn gì và không trả về dòng nào.
+  return db.insert(zaloProcessedMessages).values({ messageId }).onConflictDoNothing().returning().get() !== undefined
 }
 
 export function createZaloWebhook(overrides: Partial<ZaloWebhookDeps> = {}) {
@@ -93,43 +91,57 @@ export function createZaloWebhook(overrides: Partial<ZaloWebhookDeps> = {}) {
     })
   }
 
-  async function handleText(zaloUserId: string, chatId: string, displayName: string | undefined, rawText: string) {
+  /**
+   * Xếp hàng một tin: tạo câu trả lời rồi gửi. Lỗi khi tạo thì chưa ghi gì nên mời gửi lại.
+   * Lỗi khi gửi chỉ ghi log (ở enqueue): có thể đã ghi giao dịch, gửi lại sẽ bị trùng.
+   */
+  const respond = (zaloUserId: string, chatId: string, answer: () => string | Promise<string>) =>
+    enqueue(zaloUserId, async () => {
+      let reply: string
+      try {
+        reply = await answer()
+      } catch (error) {
+        console.error('[zalo] xử lý tin nhắn lỗi', error)
+        reply = STORAGE_ERROR_TEXT
+      }
+      await deps.sendMessage(chatId, reply)
+    })
+
+  async function handleText(zaloUserId: string, chatId: string, displayName: string | undefined, rawText: string): Promise<string> {
     const text = rawText.trim()
     const [command, ...args] = text.split(/\s+/)
     const lowerCommand = command.toLowerCase()
 
     if (lowerCommand === '/link') {
       const result = consumeLinkCode(args[0] ?? '', zaloUserId, displayName)
-      const reply = result.ok
+      return result.ok
         ? 'Liên kết thành công! 🎉\n\n' + HELP_TEXT
         : result.reason === 'invalid_code'
           ? 'Mã không đúng hoặc đã hết hạn (10 phút). Hãy lấy mã mới trên web.'
           : 'Tài khoản Zalo này đang liên kết với người dùng khác. Gửi /unlink trước nếu muốn đổi.'
-      return deps.sendMessage(chatId, reply)
     }
 
     const authUserId = findAuthUserByZaloId(zaloUserId)
-    if (!authUserId) return deps.sendMessage(chatId, NOT_LINKED_TEXT)
+    if (!authUserId) return NOT_LINKED_TEXT
 
-    if (lowerCommand === '/start' || lowerCommand === '/help') return deps.sendMessage(chatId, HELP_TEXT)
+    if (lowerCommand === '/start' || lowerCommand === '/help') return HELP_TEXT
     if (lowerCommand === '/unlink') {
       unlinkByZaloId(zaloUserId)
-      return deps.sendMessage(chatId, 'Đã hủy liên kết. Dữ liệu trên web vẫn được giữ nguyên.')
+      return 'Đã hủy liên kết. Dữ liệu trên web vẫn được giữ nguyên.'
     }
     if (lowerCommand === '/reset') {
       clearHistory(getProfileIdByAuthUser(authUserId))
-      return deps.sendMessage(chatId, 'Đã xóa trí nhớ hội thoại.')
+      return 'Đã xóa trí nhớ hội thoại.'
     }
 
     await deps.sendTyping(chatId)
-    const reply = await deps.runAgent({ authUserId, text, channel: 'zalo' })
-    await deps.sendMessage(chatId, reply)
+    return deps.runAgent({ authUserId, text, channel: 'zalo' })
   }
 
   /** Ảnh hóa đơn / chuyển khoản: bot đọc rồi ĐỀ XUẤT; chỉ ghi khi người dùng trả lời xác nhận (xem agent.ts). */
-  async function handleImage(zaloUserId: string, chatId: string, photoUrl: string, caption: string | undefined) {
+  async function handleImage(zaloUserId: string, chatId: string, photoUrl: string, caption: string | undefined): Promise<string> {
     const authUserId = findAuthUserByZaloId(zaloUserId)
-    if (!authUserId) return deps.sendMessage(chatId, NOT_LINKED_TEXT) // chưa liên kết thì không tải ảnh
+    if (!authUserId) return NOT_LINKED_TEXT // chưa liên kết thì không tải ảnh
 
     await deps.sendTyping(chatId)
     let image: DownloadedImage
@@ -137,10 +149,9 @@ export function createZaloWebhook(overrides: Partial<ZaloWebhookDeps> = {}) {
       image = await deps.downloadImage(photoUrl)
     } catch (error) {
       console.error('[zalo] tải ảnh lỗi:', error instanceof Error ? error.message : error)
-      return deps.sendMessage(chatId, 'Mình không đọc được ảnh này (quá lớn, đã hết hạn hoặc không phải ảnh). Bạn gửi lại ảnh khác, hoặc nhắn số tiền giúp mình nhé.')
+      return 'Mình không đọc được ảnh này (quá lớn, đã hết hạn hoặc không phải ảnh). Bạn gửi lại ảnh khác, hoặc nhắn số tiền giúp mình nhé.'
     }
-    const reply = await deps.runAgent({ authUserId, text: caption?.trim() ?? '', channel: 'zalo', image })
-    await deps.sendMessage(chatId, reply)
+    return deps.runAgent({ authUserId, text: caption?.trim() ?? '', channel: 'zalo', image })
   }
 
   const route = new Hono()
@@ -158,16 +169,23 @@ export function createZaloWebhook(overrides: Partial<ZaloWebhookDeps> = {}) {
     if (!message || !zaloUserId || !chatId || message.from?.is_bot) return c.json({ ok: true })
 
     // 2. Chống trùng: Zalo có thể gửi lại cùng 1 tin nếu lần trước phản hồi chậm.
-    if (message.message_id && !markProcessed(message.message_id)) return c.json({ ok: true, duplicate: true })
+    try {
+      if (message.message_id && !markProcessed(message.message_id)) return c.json({ ok: true, duplicate: true })
+    } catch (error) {
+      // Không chống trùng được thì không xử lý. Vẫn trả 200 để chỉ người dùng gửi lại, tránh ghi hai lần.
+      console.error('[zalo] lỗi chống trùng tin nhắn', error)
+      respond(zaloUserId, chatId, () => STORAGE_ERROR_TEXT)
+      return c.json({ ok: true })
+    }
 
     // 3. Xử lý NỀN rồi trả 200 ngay — gọi AI mất vài giây, không để Zalo phải chờ.
     if (update?.event_name === 'message.text.received' && message.text) {
-      enqueue(zaloUserId, () => handleText(zaloUserId, chatId, message.from?.display_name, message.text!))
+      respond(zaloUserId, chatId, () => handleText(zaloUserId, chatId, message.from?.display_name, message.text!))
     } else if (update?.event_name === 'message.image.received' && (message.photo_url ?? message.photo)) {
       const photoUrl = (message.photo_url ?? message.photo)!
-      enqueue(zaloUserId, () => handleImage(zaloUserId, chatId, photoUrl, message.caption))
+      respond(zaloUserId, chatId, () => handleImage(zaloUserId, chatId, photoUrl, message.caption))
     } else {
-      enqueue(zaloUserId, () => deps.sendMessage(chatId, 'Hiện mình chỉ hiểu tin nhắn chữ và ảnh thôi 🙏'))
+      respond(zaloUserId, chatId, () => 'Hiện mình chỉ hiểu tin nhắn chữ và ảnh thôi 🙏')
     }
     return c.json({ ok: true })
   })

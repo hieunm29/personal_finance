@@ -198,6 +198,16 @@ function monthMetrics(month: string, totalSpent: number, totalLimit: number) {
   return { daysInMonth, daysElapsed, daysRemaining, averageDailySpend, dailyAllowance, projectedTotal, projectedOverage: projectedTotal - totalLimit, percentage }
 }
 
+/** Chi theo danh mục trong 3 tháng ngay trước `month`. Dùng chung cho số trung bình và gợi ý ngân sách. */
+function getPreviousThreeMonthsSpend(profileId: string, month: string): { categoryId: string; amount: number }[] {
+  const [year, monthNumber] = month.split('-').map(Number)
+  const start = new Date(year, monthNumber - 4, 1)
+  const startDate = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-01`
+  return db.select({ categoryId: transactions.categoryId, amount: sql<number>`coalesce(sum(${transactions.amount}), 0)` })
+    .from(transactions).where(and(eq(transactions.userId, profileId), eq(transactions.type, 'expense'), sql`${transactions.date} >= ${startDate}`, sql`${transactions.date} < ${`${month}-01`}`))
+    .groupBy(transactions.categoryId).all()
+}
+
 export function getBudgetOverview(authUserId: string, month: string): BudgetOverview {
   const profileId = getProfileId(authUserId)
   const budget = db.select().from(budgets).where(and(eq(budgets.userId, profileId), eq(budgets.month, month))).get() ?? null
@@ -229,6 +239,7 @@ export function getBudgetOverview(authUserId: string, month: string): BudgetOver
   const history = getBudgetHistory(authUserId).slice(0, 6)
   const allocatedAmount = budgetCategoryRows.reduce((sum, item) => sum + item.limitAmount, 0)
   const remaining = totalLimit - totalSpent
+  const averageMonthlySpend = Math.round(getPreviousThreeMonthsSpend(profileId, month).reduce((sum, row) => sum + row.amount, 0) / 3)
   return {
     month,
     budget: budget ? { ...budget, categoryBudgets: budgetCategoryRows } : null,
@@ -242,6 +253,7 @@ export function getBudgetOverview(authUserId: string, month: string): BudgetOver
     daysRemaining: metrics.daysRemaining,
     dailyAllowance: metrics.dailyAllowance,
     averageDailySpend: metrics.averageDailySpend,
+    averageMonthlySpend,
     projectedTotal: metrics.projectedTotal,
     projectedOverage: metrics.projectedOverage,
     status: metrics.percentage >= 100 ? 'over' : metrics.percentage >= 80 ? 'warning' : 'on_track',
@@ -253,17 +265,14 @@ export function getBudgetOverview(authUserId: string, month: string): BudgetOver
 
 export function getBudgetSuggestion(authUserId: string, month: string) {
   const profileId = getProfileId(authUserId)
-  const [year, monthNumber] = month.split('-').map(Number)
-  const target = new Date(year, monthNumber - 1, 1)
-  const start = new Date(target.getFullYear(), target.getMonth() - 3, 1)
-  const startMonth = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-01`
-  const endMonth = `${month}-01`
-  const rows = db.select({ categoryId: transactions.categoryId, amount: sql<number>`coalesce(sum(${transactions.amount}), 0)` })
-    .from(transactions).where(and(eq(transactions.userId, profileId), eq(transactions.type, 'expense'), sql`${transactions.date} >= ${startMonth}`, sql`${transactions.date} < ${endMonth}`))
-    .groupBy(transactions.categoryId).all()
-  const round = (value: number) => Math.ceil(value / 10_000) * 10_000
-  const categorySuggestions = rows.filter((row) => row.amount > 0).map((row) => ({ categoryId: row.categoryId, limitAmount: round((row.amount ?? 0) / 3 * 1.1) }))
-  const total = round(categorySuggestions.reduce((sum, item) => sum + item.limitAmount, 0))
+  const currency = db.select({ currency: userProfiles.currency }).from(userProfiles).where(eq(userProfiles.id, profileId)).get()!.currency
+  // Bước làm tròn (cents): 10.000 ₫ với VND, 100 đơn vị với tiền tệ khác.
+  const step = currency === 'VND' ? 1_000_000 : 10_000
+  // TB 3 tháng + 10% = amount * 11 / 30. Giữ phép tính trên số nguyên: `amount / 3 * 1.1` có sai số làm nhảy lên một bước.
+  const categorySuggestions = getPreviousThreeMonthsSpend(profileId, month)
+    .filter((row) => row.amount > 0)
+    .map((row) => ({ categoryId: row.categoryId, limitAmount: Math.ceil((row.amount * 11) / (30 * step)) * step }))
+  const total = categorySuggestions.reduce((sum, item) => sum + item.limitAmount, 0)
   return { month, totalLimit: total, categories: categorySuggestions, basedOnMonths: 3 }
 }
 

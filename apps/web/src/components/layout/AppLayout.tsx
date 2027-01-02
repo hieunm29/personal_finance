@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { QUERY_KEYS, type UserProfile } from '@pf/shared'
+import { apiClient } from '../../services/apiClient'
+import { userDisplayName } from '../../utils/labels'
 import { authClient } from '../../lib/auth-client'
 import DashboardIcon, { type DashboardIconName } from '../dashboard/DashboardIcon'
 import './dashboard-layout.css'
@@ -19,9 +22,8 @@ function getPageTitle(pathname: string): string {
   return PAGE_TITLES[pathname] ?? 'Personal Finance'
 }
 
-function getAvatarLetter(name?: string | null, email?: string | null): string {
-  const source = name ?? email ?? 'U'
-  return source.charAt(0).toUpperCase()
+function getAvatarLetter(name: string): string {
+  return (name || 'U').charAt(0).toUpperCase()
 }
 
 export default function AppLayout() {
@@ -29,6 +31,10 @@ export default function AppLayout() {
   const location = useLocation()
   const queryClient = useQueryClient()
   const { data: session } = authClient.useSession()
+  const { data: profileRes } = useQuery({
+    queryKey: QUERY_KEYS.profile,
+    queryFn: () => apiClient<{ data: UserProfile }>('/settings/profile'),
+  })
 
   const handleSignOut = async () => {
     await authClient.signOut()
@@ -37,9 +43,9 @@ export default function AppLayout() {
   }
 
   const pageTitle = getPageTitle(location.pathname)
-  const userName = session?.user?.name ?? session?.user?.email ?? ''
+  const userName = userDisplayName(profileRes?.data?.displayName, session?.user)
   const userEmail = session?.user?.email ?? ''
-  const avatarLetter = getAvatarLetter(session?.user?.name, session?.user?.email)
+  const avatarLetter = getAvatarLetter(userName)
 
   if (
     location.pathname === '/' ||

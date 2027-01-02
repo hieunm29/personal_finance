@@ -1,22 +1,25 @@
 import { useState } from 'react'
 import type { CategoryWithGroup } from '@pf/shared'
+import { budgetNotice, describeCategoryUsage, needsReplacement, type CategoryUsage } from '../../utils/deleteCategory'
 
 interface Props {
   category: CategoryWithGroup
-  transactionCount: number
+  usage: CategoryUsage
   allCategories: CategoryWithGroup[]
   onConfirm: (replacementCategoryId?: string) => void
   onCancel: () => void
   isPending: boolean
+  error?: string
 }
 
 export default function DeleteCategoryDialog({
   category,
-  transactionCount,
+  usage,
   allCategories,
   onConfirm,
   onCancel,
   isPending,
+  error,
 }: Props) {
   const [replacementId, setReplacementId] = useState('')
 
@@ -25,11 +28,13 @@ export default function DeleteCategoryDialog({
     (c) => c.id !== category.id && c.type === category.type && c.isVisible,
   )
 
-  const canConfirm = transactionCount === 0 || replacementId !== ''
+  const mustReplace = needsReplacement(usage)
+  const notice = budgetNotice(usage)
+  const canConfirm = !mustReplace || replacementId !== ''
 
   return (
     <div className="space-y-4">
-      {transactionCount === 0 ? (
+      {!mustReplace ? (
         <p className="text-sm text-gray-700">
           Bạn có chắc muốn xóa danh mục <strong>"{category.name}"</strong>?
           Hành động này không thể hoàn tác.
@@ -38,7 +43,7 @@ export default function DeleteCategoryDialog({
         <div className="space-y-3">
           <p className="text-sm text-gray-700">
             Danh mục <strong>"{category.name}"</strong> có{' '}
-            <strong className="text-orange-600">{transactionCount} giao dịch</strong>.
+            <strong className="text-orange-600">{describeCategoryUsage(usage)}</strong>.
             Vui lòng chọn danh mục thay thế trước khi xóa:
           </p>
           <div>
@@ -66,6 +71,9 @@ export default function DeleteCategoryDialog({
         </div>
       )}
 
+      {notice && <p className="text-sm text-gray-700">{notice}</p>}
+      {error && <p className="cat-error" role="alert">{error}</p>}
+
       <div className="flex justify-end gap-3">
         <button
           type="button"
@@ -77,7 +85,7 @@ export default function DeleteCategoryDialog({
         </button>
         <button
           type="button"
-          onClick={() => onConfirm(replacementId || undefined)}
+          onClick={() => onConfirm(mustReplace ? replacementId : undefined)}
           disabled={isPending || !canConfirm}
           className="rounded-md bg-red-500 px-4 py-2 text-sm font-medium text-white hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
         >

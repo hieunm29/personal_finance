@@ -64,6 +64,73 @@ describe('hallucination guard', () => {
     expect(checkReply('Đã ghi: chi 5.000.000đ – chuyển cho mẹ.', created).action).toBe('accept')
   })
 
+  describe('B17 money sent to someone else is an expense, not a transfer', () => {
+    const expense = (amount: string) => ({ name: 'create_transaction', ok: true, summary: `Đã ghi: Chi ${amount}đ - Quà tặng` })
+    const nudgeOf = (reply: string, log: Parameters<typeof checkReply>[1]) => {
+      const verdict = checkReply(reply, log)
+      return verdict.action === 'retry' ? verdict.nudge : null
+    }
+
+    test('the sentence is backed by the expense that was recorded', () => {
+      for (const reply of [
+        'Đã chuyển 2.000.000đ cho mẹ.',
+        '✅ Đã chuyển 2.000.000đ cho mẹ – Quà tặng – ví VPB.\nGõ *hoàn tác* nếu sai.',
+        'Mình đã chuyển khoản chi 2.000.000 đ cho chị Lan rồi nhé.',
+      ]) {
+        expect(checkReply(reply, [expense('2.000.000')]).action).toBe('accept')
+        expect(finalizeReply(reply, [expense('2.000.000')])).toBe(reply)
+      }
+      expect(checkReply('Đã chuyển 2.000.000đ cho mẹ.\nĐã chuyển 500.000đ cho em.', [expense('2.000.000'), expense('500.000')]).action).toBe('accept')
+    })
+
+    test('claims without a matching expense are still caught', () => {
+      const claims: Array<[string, Parameters<typeof checkReply>[1]]> = [
+        ['Đã chuyển 2.000.000đ cho mẹ.', []],
+        ['Đã chuyển 2.000.000đ cho mẹ.', readOnly],
+        ['Đã chuyển 2.000.000đ cho mẹ.', [{ name: 'create_transaction', ok: false }]],
+        ['Đã chuyển 2.000.000đ cho mẹ.', [expense('45.000')]], // khoản khác
+        ['Đã chuyển 2.000.000đ cho mẹ.', [expense('12.000.000')]],
+        ['Đã chuyển tiền cho mẹ.', [expense('2.000.000')]], // không nói số tiền nên không đối chiếu được
+        ['Đã chuyển 2.000.000đ cho mẹ và 500.000đ cho em.', [expense('2.000.000')]],
+        ['Đã chuyển 2.000.000đ cho mẹ. Mình đã chuyển 2.000.000đ sang VPB.', [expense('2.000.000')]],
+        ['⇄ Đã chuyển 2.000.000đ: VPB → Tiền mặt.', [expense('2.000.000')]],
+        ['Đã chuyển 2.000.000đ từ VPB sang Techcombank cho bạn.', [expense('2.000.000')]],
+        ['Đã rút 2.000.000đ về tiền mặt.', [expense('2.000.000')]],
+      ]
+      for (const [reply, log] of claims) {
+        expect([reply, checkReply(reply, log).action]).toEqual([reply, 'retry'])
+        expect(finalizeReply(reply, log)).not.toBe(reply)
+      }
+    })
+
+    test('other ways of naming a destination account, and numbers in category names, do not count', () => {
+      for (const link of ['qua', 'đến', 'tới', '->']) {
+        const reply = `Đã chuyển 2.000.000đ từ VPB ${link} Tiền mặt cho bạn.`
+        expect([reply, checkReply(reply, [expense('2.000.000')]).action]).toEqual([reply, 'retry'])
+      }
+      expect(checkReply('Đã chuyển 2.000.000đ cho mẹ hôm qua.', [expense('2.000.000')]).action).toBe('accept')
+      const named = [{ name: 'create_transaction', ok: true, summary: 'Chi 45.000đ - Quỹ 500.000đ' }]
+      expect(checkReply('Đã chuyển 500.000đ cho mẹ.', named).action).toBe('retry')
+      expect(checkReply('Đã chuyển 45.000đ cho mẹ.', named).action).toBe('accept')
+    })
+
+    test('the retry never asks for a second write of something already recorded', () => {
+      const transfer = { name: 'create_transfer', ok: true, summary: 'Đã chuyển 2.000.000đ: VPB → Tiền mặt' }
+      for (const [reply, log] of [
+        ['Đã nộp 2.000.000đ tiền học.', [expense('2.000.000')]],
+        ['Đã ghi: chuyển 2.000.000đ VPB → Tiền mặt.', [transfer]],
+      ] as const) {
+        const nudge = nudgeOf(reply, [...log])
+        expect(nudge).toContain(log[0].summary)
+        expect(nudge).toMatch(/không (được )?ghi lại/i)
+        expect(nudge).not.toMatch(/ngay bây giờ/)
+      }
+      // Chưa ghi gì thì vẫn nhắc gọi tool như cũ.
+      expect(nudgeOf('Đã rút 2.000.000đ về tiền mặt.', [])).toMatch(/Hãy gọi create_transfer ngay bây giờ/)
+      expect(nudgeOf('Đã ghi: chi 45.000đ.', [])).toMatch(/Hãy gọi create_transaction ngay bây giờ/)
+    })
+  })
+
   test('action notes are recorded for history and never shown to the user', () => {
     expect(buildActionNote(created)).toBe('[Hệ thống ghi nhận: create_transaction thành công (id tx-1)]')
     expect(buildActionNote([])).toMatch(/không gọi công cụ nào/)

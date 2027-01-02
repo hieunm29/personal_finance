@@ -83,6 +83,8 @@ export interface Transaction {
   assetId: string | null
   recurringTemplateId: string | null
   recurrenceInterval: RecurrenceInterval | null
+  /** Lịch định kỳ của giao dịch có đang chạy không; null khi không có lịch. */
+  recurrenceActive: boolean | null
   toWalletId: string | null
   /** Chuyển khoản: tài khoản đích. */
   toAssetId: string | null
@@ -178,6 +180,7 @@ export interface BudgetOverview {
   daysRemaining: number
   dailyAllowance: number
   averageDailySpend: number
+  averageMonthlySpend: number // cents: tổng chi 3 tháng ngay trước tháng đang xem, chia 3
   projectedTotal: number
   projectedOverage: number
   status: 'on_track' | 'warning' | 'over'
@@ -310,6 +313,7 @@ export interface NetWorthData {
 export interface NetWorthHistoryPoint {
   month: string // YYYY-MM
   netWorth: number
+  newAssets: number // giá trị cuối tháng (nợ mang dấu âm) của tài sản có mốc đầu tiên trong tháng
 }
 
 export interface AssetOverviewItem extends Asset {
@@ -351,7 +355,7 @@ export interface AssetOverview {
   netWorthDeltaPercent: number | null
   totalAssets: number
   totalDebt: number
-  investmentPnl: number
+  investmentPnl: number | null
   allocation: AssetAllocationItem[]
   history: NetWorthHistoryPoint[]
   groups: AssetOverviewGroup[]

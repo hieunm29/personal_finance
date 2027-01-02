@@ -200,7 +200,6 @@ export default function TransactionsPage() {
   const [walletMenuOpen, setWalletMenuOpen] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false)
-  const [searchInput, setSearchInput] = useState(() => parseInitialFilters(location.search).search ?? '')
   const [createOpen, setCreateOpen] = useState(location.pathname === '/transactions/new')
   const [editTx, setEditTx] = useState<TransactionWithRelations | null>(null)
   const [deleteTx, setDeleteTx] = useState<TransactionWithRelations | null>(null)
@@ -246,7 +245,6 @@ export default function TransactionsPage() {
     const next = parseInitialFilters(location.search)
     setFilters(next)
     setMonth((next.dateFrom ?? monthRange(monthString()).dateFrom).slice(0, 7))
-    setSearchInput(next.search ?? '')
     setSelectedId(null)
     setMobileDetailOpen(false)
     initialSelectionDone.current = false
@@ -275,22 +273,17 @@ export default function TransactionsPage() {
   }, [transactions])
 
   useEffect(() => {
-    const timer = window.setTimeout(() => updateFilters({ search: searchInput || undefined }), 300)
-    return () => window.clearTimeout(timer)
-  }, [searchInput, updateFilters])
-
-  useEffect(() => {
     if (routeEditId) setEditTx(routeEditData?.data as TransactionWithRelations | null)
   }, [routeEditId, routeEditData?.data])
 
   const setMonthFilter = (nextMonth: string) => { if (!/^\d{4}-\d{2}$/.test(nextMonth)) return; setMonth(nextMonth); updateFilters(monthRange(nextMonth)) }
-  const clearFilters = () => { setSearchInput(''); setFilters(buildDefaultFilters(month)); setShowFilters(false) }
+  const clearFilters = () => { setFilters(buildDefaultFilters(month)); setShowFilters(false) }
   const closeCreate = () => { setCreateOpen(false); if (location.pathname !== '/transactions') navigate(`/transactions${location.search}`, { replace: true }) }
   const closeEdit = () => { setEditTx(null); if (routeEditId) navigate(`/transactions${location.search}`, { replace: true }) }
-  const handleDelete = async () => {
+  const handleDelete = async (stopSchedule: boolean) => {
     if (!deleteTx) return
     try {
-      await deleteMutation.mutateAsync(deleteTx.id)
+      await deleteMutation.mutateAsync({ id: deleteTx.id, stopSchedule })
       if (selectedId === deleteTx.id) { setSelectedId(null); setMobileDetailOpen(false) }
       setDeleteTx(null)
     } catch {
@@ -312,7 +305,7 @@ export default function TransactionsPage() {
   const summaryDays = Math.max(Math.round((summaryEnd.getTime() - summaryStart.getTime()) / 86_400_000) + 1, 1)
 
   const chips = [
-    filters.search ? { key: 'search', label: `Tìm: ${filters.search}`, remove: () => setSearchInput('') } : null,
+    filters.search ? { key: 'search', label: `Tìm: ${filters.search}`, remove: () => updateFilters({ search: undefined }) } : null,
     filters.type ? { key: 'type', label: filters.type === 'income' ? 'Thu nhập' : filters.type === 'expense' ? 'Chi tiêu' : 'Chuyển khoản', remove: () => updateFilters({ type: undefined }) } : null,
     filters.categoryId ? { key: 'category', label: categoriesData?.data.find((category) => category.id === filters.categoryId)?.name ?? 'Danh mục', remove: () => updateFilters({ categoryId: undefined }) } : null,
     filters.walletIds ? { key: 'wallet', label: `Ví: ${Array.from(selectedWalletIds).map((id) => options.find((option) => option.id === id)?.name ?? id).join(', ')}`, remove: () => updateFilters({ walletIds: undefined }) } : null,
@@ -340,8 +333,8 @@ export default function TransactionsPage() {
     <button type="button" className="tx-fab" onClick={() => setCreateOpen(true)} aria-label="Thêm giao dịch">＋</button>
 
     <Dialog open={createOpen} onClose={closeCreate} className="tx-form-dialog" bare><TransactionForm mode="create" variant="redesigned" onSuccess={closeCreate} onSaveAndContinue={() => undefined} onCancel={closeCreate} /></Dialog>
-    <Dialog open={!!editTx} onClose={closeEdit} className="tx-form-dialog" bare>{editTx && <TransactionForm mode="edit" variant="redesigned" transactionId={editTx.id} defaultValues={{ type: editTx.type as 'income' | 'expense', amount: editTx.amount, categoryId: editTx.categoryId, walletId: editTx.walletId ?? (editTx.assetId ? `asset-${editTx.assetId}` : ''), date: editTx.date, note: editTx.note ?? '', isRecurring: editTx.isRecurring, recurrenceInterval: editTx.recurrenceInterval ?? undefined }} onSuccess={closeEdit} onSaveAndContinue={() => undefined} onCancel={closeEdit} />}</Dialog>
-    <Dialog open={!!deleteTx} title="Xóa giao dịch" onClose={() => !deleteMutation.isPending && setDeleteTx(null)} className="tx-delete-dialog"><p>Bạn có chắc muốn xóa giao dịch này? Hành động này không thể hoàn tác.</p>{deleteMutation.error && <p className="tx-error">{deleteMutation.error.message}</p>}<div className="tx-dialog-actions"><button type="button" className="tx-button" onClick={() => setDeleteTx(null)} disabled={deleteMutation.isPending}>Hủy</button><button type="button" className="tx-button danger" onClick={handleDelete} disabled={deleteMutation.isPending}>{deleteMutation.isPending ? 'Đang xóa…' : 'Xóa'}</button></div></Dialog>
+    <Dialog open={!!editTx} onClose={closeEdit} className="tx-form-dialog" bare>{editTx && <TransactionForm mode="edit" variant="redesigned" transactionId={editTx.id} defaultValues={{ type: editTx.type as 'income' | 'expense', amount: editTx.amount, categoryId: editTx.categoryId, walletId: editTx.walletId ?? (editTx.assetId ? `asset-${editTx.assetId}` : ''), date: editTx.date, note: editTx.note ?? '', isRecurring: editTx.isRecurring, recurrenceInterval: editTx.recurrenceInterval ?? undefined, recurrenceActive: editTx.recurrenceActive }} onSuccess={closeEdit} onSaveAndContinue={() => undefined} onCancel={closeEdit} />}</Dialog>
+    <Dialog open={!!deleteTx} title="Xóa giao dịch" onClose={() => !deleteMutation.isPending && setDeleteTx(null)} className="tx-delete-dialog"><p>Bạn có chắc muốn xóa giao dịch này? Hành động này không thể hoàn tác.</p>{deleteTx?.recurrenceActive && <p>Giao dịch này thuộc một lịch định kỳ đang chạy. Nếu chỉ xóa kỳ này, lịch vẫn ghi các kỳ sau. Các giao dịch đã ghi khác được giữ nguyên.</p>}{deleteMutation.error && <p className="tx-error">{deleteMutation.error.message}</p>}<div className="tx-dialog-actions"><button type="button" className="tx-button" onClick={() => setDeleteTx(null)} disabled={deleteMutation.isPending}>Hủy</button>{deleteTx?.recurrenceActive && <button type="button" className="tx-button danger" onClick={() => void handleDelete(true)} disabled={deleteMutation.isPending}>{deleteMutation.isPending && deleteMutation.variables?.stopSchedule ? 'Đang xóa…' : 'Xóa và dừng lịch'}</button>}<button type="button" className="tx-button danger" onClick={() => void handleDelete(false)} disabled={deleteMutation.isPending}>{deleteMutation.isPending && !deleteMutation.variables?.stopSchedule ? 'Đang xóa…' : deleteTx?.recurrenceActive ? 'Chỉ xóa kỳ này' : 'Xóa'}</button></div></Dialog>
     {exportMutation.error && <p className="tx-error tx-export-error">{exportMutation.error.message}</p>}
   </div>
 }

@@ -3,6 +3,7 @@ import { type TransactionWithRelations } from '@pf/shared'
 import { formatCurrency } from '../../utils/format'
 import TransactionCategoryIcon from '../transaction/TransactionCategoryIcon'
 import { noteTitle } from '../../utils/note'
+import { accountLabel } from '../../utils/labels'
 import './dashboard-details.css'
 
 interface Props {
@@ -78,12 +79,13 @@ export default function RecentTransactionsList({ transactions, currency, onEditT
             {group.items.map((transaction) => {
               const isIncome = transaction.type === 'income'
               const isTransfer = transaction.type === 'transfer'
+              const account = accountLabel(transaction)
               const amountPrefix = isIncome ? '+' : isTransfer ? '' : '−'
               const amountClass = isIncome ? 'db-detail-positive' : isTransfer ? '' : 'db-detail-expense'
               return (
                 <button key={transaction.id} type="button" className="db-detail-transaction" onClick={() => handleTransaction(transaction)} aria-label={`${transaction.category?.name ?? 'Giao dịch'}, ${formatCurrency(transaction.amount, currency)}`}>
                   <span className={`db-detail-transaction-icon ${isIncome ? 'is-income' : isTransfer ? 'is-transfer' : 'is-expense'}`} aria-hidden="true">{isTransfer ? '⇄' : <TransactionCategoryIcon icon={transaction.category?.icon ?? (isIncome ? 'briefcase' : 'wallet')} name={transaction.category?.name} size={18} />}</span>
-                  <span className="db-detail-transaction-body"><span className="db-detail-transaction-name">{noteTitle(transaction.note) || transaction.category?.name || 'Giao dịch'}</span><span className="db-detail-transaction-meta">{transaction.category?.name ?? 'Không phân loại'}{transaction.wallet?.name ? ` · ${transaction.wallet.name}` : ''}</span></span>
+                  <span className="db-detail-transaction-body"><span className="db-detail-transaction-name">{noteTitle(transaction.note) || transaction.category?.name || 'Giao dịch'}</span><span className="db-detail-transaction-meta">{isTransfer ? 'Chuyển khoản' : transaction.category?.name ?? 'Không phân loại'}{account ? ` · ${account}` : ''}</span></span>
                   <span className={`db-detail-transaction-amount ${amountClass}`}>{amountPrefix}{formatCurrency(transaction.amount, currency)}</span>
                 </button>
               )

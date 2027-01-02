@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { zValidator } from '@hono/zod-validator'
+import { zValidator } from '../middleware/validate'
 import { categoryOrderSchema, createCategorySchema, updateCategorySchema } from '@pf/shared'
 import {
   getCategories,

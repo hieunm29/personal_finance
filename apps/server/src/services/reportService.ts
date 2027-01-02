@@ -3,6 +3,7 @@ import { db } from '../db'
 import { transactions, categories, userProfiles, budgets, categoryBudgets } from '../db/schema'
 import type { MonthlyOverview, MonthComparison, CategoryExpense, TrendDataPoint, BudgetComparisonItem, DateFilterPreset, DateRange, ReportInsight, ReportPeriodOverview, ReportTabId } from '@pf/shared'
 import { getNetWorth, getNetWorthHistory } from './assetService'
+import { vnClock } from '../lib/vnTime'
 
 // Resolve authUserId → userProfile.id
 function getProfileId(authUserId: string): string {
@@ -533,12 +534,17 @@ export function getAnnualSummary(authUserId: string, year: number) {
   const totalIncome = monthly.reduce((sum, m) => sum + m.income, 0)
   const totalExpense = monthly.reduce((sum, m) => sum + m.expense, 0)
 
+  // Năm nay chỉ chia cho các tháng đã tới; khoản ghi trước cho tháng sau vẫn nằm trong tổng.
+  const today = vnClock().date
+  const monthCount = year === Number(today.slice(0, 4)) ? Number(today.slice(5, 7)) : 12
+  const elapsed = monthly.slice(0, monthCount)
+
   return {
     monthly,
     totalIncome,
     totalExpense,
-    averageIncome: Math.round(totalIncome / 12),
-    averageExpense: Math.round(totalExpense / 12),
+    averageIncome: Math.round(elapsed.reduce((sum, m) => sum + m.income, 0) / monthCount),
+    averageExpense: Math.round(elapsed.reduce((sum, m) => sum + m.expense, 0) / monthCount),
   }
 }
 
@@ -555,7 +561,8 @@ function csvCell(value: CsvCell): string {
 }
 
 function formatCsv(header: string[], rows: CsvCell[][]): string {
-  return [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n'
+  // BOM để Excel đọc đúng tiếng Việt.
+  return '\uFEFF' + [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n'
 }
 
 export function exportReportCsv(
@@ -565,15 +572,21 @@ export function exportReportCsv(
   endDate: string,
   assetHistoryPeriod: AssetHistoryPeriod = '12',
 ): string {
+  const { currency } = db.select({ currency: userProfiles.currency }).from(userProfiles)
+    .where(eq(userProfiles.id, getProfileId(authUserId))).get()!
+  // Số tiền trong file là đơn vị thật, không phải cents. VND không có phần lẻ.
+  const money = (cents: number | undefined) =>
+    cents === undefined ? undefined : currency === 'VND' ? Math.round(cents / 100) : cents / 100
+
   switch (tab) {
     case 'overview': {
       const { current, previous, changes } = getReportOverview(authUserId, startDate, endDate)
       return formatCsv(['metric', 'current', 'previous', 'change_percent'], [
         ['start_date', startDate, previous?.startDate, null],
         ['end_date', endDate, previous?.endDate, null],
-        ['total_income_cents', current.totalIncome, previous?.overview.totalIncome, changes.incomePercent],
-        ['total_expense_cents', current.totalExpense, previous?.overview.totalExpense, changes.expensePercent],
-        ['difference_cents', current.difference, previous?.overview.difference, changes.savingsPercent],
+        ['total_income', money(current.totalIncome), money(previous?.overview.totalIncome), changes.incomePercent],
+        ['total_expense', money(current.totalExpense), money(previous?.overview.totalExpense), changes.expensePercent],
+        ['difference', money(current.difference), money(previous?.overview.difference), changes.savingsPercent],
         ['transaction_count', current.transactionCount, previous?.overview.transactionCount, null],
         ['income_count', current.incomeCount, previous?.overview.incomeCount, null],
         ['expense_count', current.expenseCount, previous?.overview.expenseCount, null],
@@ -582,22 +595,22 @@ export function exportReportCsv(
     case 'categories': {
       const rows = getExpensesByCategory(authUserId, startDate, endDate)
       return formatCsv(
-        ['category', 'total_amount_cents', 'previous_amount_cents', 'change_percent', 'percentage', 'transaction_count'],
+        ['category', 'total_amount', 'previous_amount', 'change_percent', 'percentage', 'transaction_count'],
         rows.map(({ categoryName, totalAmount, previousAmount, changePercent, percentage, transactionCount }) =>
-          [categoryName, totalAmount, previousAmount, changePercent, percentage, transactionCount]),
+          [categoryName, money(totalAmount), money(previousAmount), changePercent, percentage, transactionCount]),
       )
     }
     case 'trend': {
       const rows = getIncomeExpenseTrendRange(authUserId, startDate, endDate)
       const topExpenses = getTopExpenses(authUserId, startDate, endDate, 10)
       return formatCsv(
-        ['row_type', 'month', 'total_income_cents', 'total_expense_cents', 'average_expense_cents',
-          'savings_rate_percent', 'rank', 'date', 'amount_cents', 'note', 'category'],
+        ['row_type', 'month', 'total_income', 'total_expense', 'average_expense',
+          'savings_rate_percent', 'rank', 'date', 'amount', 'note', 'category'],
         [
           ...rows.map(({ month, totalIncome, totalExpense, averageExpense, savingsRate }) =>
-            ['month', month, totalIncome, totalExpense, averageExpense, savingsRate, null, null, null, null, null]),
+            ['month', month, money(totalIncome), money(totalExpense), money(averageExpense), savingsRate, null, null, null, null, null]),
           ...topExpenses.map((expense, index) =>
-            ['top_expense', null, null, null, null, null, index + 1, expense.date, expense.amount,
+            ['top_expense', null, null, null, null, null, index + 1, expense.date, money(expense.amount),
               expense.note, expense.category?.name ?? 'Không danh mục']),
         ],
       )
@@ -607,9 +620,9 @@ export function exportReportCsv(
       const [year, month] = monthKey.split('-').map(Number)
       const rows = getBudgetVsActual(authUserId, year, month)
       return formatCsv(
-        ['month', 'category', 'budget_amount_cents', 'actual_amount_cents', 'percentage'],
+        ['month', 'category', 'budget_amount', 'actual_amount', 'percentage'],
         rows.map(({ categoryName, budgetAmount, actualAmount, percentage }) =>
-          [monthKey, categoryName, budgetAmount, actualAmount, percentage]),
+          [monthKey, categoryName, money(budgetAmount), money(actualAmount), percentage]),
       )
     }
     case 'assets': {
@@ -617,19 +630,19 @@ export function exportReportCsv(
       const limit = assetHistoryPeriod === 'all' ? undefined : Number(assetHistoryPeriod)
       const history = getNetWorthHistory(authUserId, limit)
       return formatCsv(
-        ['row_type', 'month', 'asset_type', 'asset_label', 'total_value_cents', 'allocation_percent', 'net_worth_cents'],
+        ['row_type', 'month', 'asset_type', 'asset_label', 'total_value', 'allocation_percent', 'net_worth'],
         [
           ...allocation.map(({ type, label, totalValue, percentage }) =>
-            ['allocation', null, type, label, totalValue, percentage, null]),
-          ...history.map(({ month, netWorth }) => ['net_worth', month, null, null, null, null, netWorth]),
+            ['allocation', null, type, label, money(totalValue), percentage, null]),
+          ...history.map(({ month, netWorth }) => ['net_worth', month, null, null, null, null, money(netWorth)]),
         ],
       )
     }
     case 'annual': {
       const { monthly } = getAnnualSummary(authUserId, Number(endDate.slice(0, 4)))
       return formatCsv(
-        ['month', 'income_cents', 'expense_cents', 'difference_cents'],
-        monthly.map(({ month, income, expense, difference }) => [month.padStart(7, '0'), income, expense, difference]),
+        ['month', 'income', 'expense', 'difference'],
+        monthly.map(({ month, income, expense, difference }) => [month.padStart(7, '0'), money(income), money(expense), money(difference)]),
       )
     }
   }

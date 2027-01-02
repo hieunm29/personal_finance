@@ -16,6 +16,7 @@ import DashboardInsights from '../components/dashboard/DashboardInsights'
 import TransactionForm from '../components/transaction/TransactionForm'
 import DashboardIcon from '../components/dashboard/DashboardIcon'
 import MonthPicker from '../components/common/MonthPicker'
+import { userDisplayName } from '../utils/labels'
 import './dashboard.css'
 
 export default function DashboardPage() {
@@ -40,7 +41,7 @@ export default function DashboardPage() {
   const dashboard = dashboardRes?.data
   const currency = profileRes?.data?.currency ?? 'VND'
   const editTxn = editRes?.data
-  const name = session?.user?.name?.trim().split(/\s+/).pop() ?? 'bạn'
+  const name = userDisplayName(profileRes?.data?.displayName, { name: session?.user?.name }).split(/\s+/).pop() || 'bạn'
   const hour = now.getHours()
   const greeting = hour < 12 ? 'Chào buổi sáng' : hour < 18 ? 'Chào buổi chiều' : 'Chào buổi tối'
   const daysLeft = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate()
@@ -117,7 +118,7 @@ export default function DashboardPage() {
         }
       }}>
         {form === 'create' ? <TransactionForm mode="create" onSuccess={onTransactionSaved} onCancel={() => setForm(null)} /> : editTxn ? <TransactionForm key={editTxn.id} mode="edit" transactionId={editTxn.id} defaultValues={{
-          type: editTxn.type as 'income' | 'expense', amount: editTxn.amount, categoryId: editTxn.categoryId, walletId: editTxn.assetId ? `asset-${editTxn.assetId}` : (editTxn.walletId ?? ''), date: editTxn.date, note: editTxn.note ?? '', isRecurring: editTxn.isRecurring, recurrenceInterval: editTxn.recurrenceInterval ?? undefined,
+          type: editTxn.type as 'income' | 'expense', amount: editTxn.amount, categoryId: editTxn.categoryId, walletId: editTxn.assetId ? `asset-${editTxn.assetId}` : (editTxn.walletId ?? ''), date: editTxn.date, note: editTxn.note ?? '', isRecurring: editTxn.isRecurring, recurrenceInterval: editTxn.recurrenceInterval ?? undefined, recurrenceActive: editTxn.recurrenceActive,
         }} onSuccess={onTransactionSaved} onCancel={() => setForm(null)} /> : editLoading ? <p role="status">Đang tải giao dịch…</p> : editError ? <div role="alert"><p>Không thể tải giao dịch.</p><button className="db-button" onClick={() => void refetchEdit()}>Thử lại</button><button className="db-button" onClick={() => setForm(null)}>Đóng</button></div> : null}
       </dialog>
     </div>
