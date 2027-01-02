@@ -1,6 +1,6 @@
 import { and, eq, desc, or, sql } from 'drizzle-orm'
 import { db } from '../db'
-import { assets, assetHistory, userProfiles, transactions, recurringTemplates } from '../db/schema'
+import { assets, assetHistory, deletedAssetHistory, userProfiles, transactions, recurringTemplates } from '../db/schema'
 import type { CreateAssetInput, UpdateAssetInput } from '@pf/shared'
 import type {
   Asset,
@@ -56,6 +56,20 @@ function getProfileSettings(authUserId: string) {
 /** Ghi mốc giá trị của tài sản tại ngày hôm nay. */
 function recordValue(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], assetId: string, value: number) {
   tx.insert(assetHistory).values({ id: crypto.randomUUID(), assetId, value, date: new Date().toLocaleDateString('sv') }).run()
+}
+
+/**
+ * Chép lịch sử của tài sản sắp xóa để các tháng cũ giữ nguyên giá trị, rồi đóng bằng mốc 0 hôm nay.
+ * Chép bằng một câu SQL: chèn cả mảng sẽ vượt giới hạn biến của SQLite khi lịch sử dài.
+ */
+function keepHistory(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], userId: string, asset: typeof assets.$inferSelect) {
+  const sign = asset.type === 'debt' ? -1 : 1
+  tx.run(sql`
+    INSERT INTO deleted_asset_history (id, user_id, asset_id, date, value, created_at)
+    SELECT id, ${userId}, asset_id, date, value * ${sign}, created_at
+    FROM asset_history WHERE asset_id = ${asset.id} ORDER BY rowid
+  `)
+  tx.insert(deletedAssetHistory).values({ userId, assetId: asset.id, value: 0, date: new Date().toLocaleDateString('sv') }).run()
 }
 
 function asBadRequest(error: unknown): never {
@@ -147,7 +161,7 @@ export function updateAsset(authUserId: string, assetId: string, data: UpdateAss
   return db.select().from(assets).where(eq(assets.id, assetId)).get()! as unknown as Asset
 }
 
-export function deleteAsset(authUserId: string, assetId: string): void {
+export function deleteAsset(authUserId: string, assetId: string, { removeHistory = false } = {}): void {
   const profileId = getProfileId(authUserId)
   const asset = db.select().from(assets).where(eq(assets.id, assetId)).get()
   if (!asset || asset.userId !== profileId) {
@@ -176,6 +190,7 @@ export function deleteAsset(authUserId: string, assetId: string): void {
   db.transaction((tx) => {
     // Tới đây chỉ còn mẫu đã dừng; web không có chỗ xóa nó nên xóa cùng tài sản.
     tx.delete(recurringTemplates).where(and(templatesOfAsset, eq(recurringTemplates.isActive, false))).run()
+    if (!removeHistory) keepHistory(tx, profileId, asset)
     tx.delete(assets).where(eq(assets.id, assetId)).run()
   })
 }
@@ -204,11 +219,14 @@ export function getNetWorth(authUserId: string): NetWorthData {
     typeMap.set(row.type, (typeMap.get(row.type) ?? 0) + row.currentValue)
   }
 
+  // Nhóm âm (tài khoản chi quá số dư) là 0%, và không làm các nhóm khác vượt 100%.
+  const positiveTotal = Array.from(typeMap.values()).reduce((sum, value) => sum + Math.max(0, value), 0)
+
   const byType: AssetAllocationItem[] = Array.from(typeMap.entries()).map(([type, totalValue]) => ({
     type: type as Asset['type'],
     label: TYPE_LABELS[type] ?? type,
     totalValue,
-    percentage: totalAssets > 0 ? Math.round((totalValue / totalAssets) * 100) : 0,
+    percentage: totalValue > 0 ? Math.round((totalValue / positiveTotal) * 100) : 0,
   }))
 
   return { netWorth, totalAssets, totalDebt, byType }
@@ -278,16 +296,26 @@ export function revalueGoldAssetsForProfile(profileId: string, goldPricePerLuong
 export function getNetWorthHistory(authUserId: string, limit?: number): NetWorthHistoryPoint[] {
   const profileId = getProfileId(authUserId)
 
-  const rows = db.select({
+  // `value` của cả hai nguồn đều đã mang dấu (nợ âm).
+  const liveRows = db.select({
     assetId: assetHistory.assetId,
     date: assetHistory.date,
-    value: assetHistory.value,
-    type: assets.type,
+    value: sql<number>`CASE WHEN ${assets.type} = 'debt' THEN -${assetHistory.value} ELSE ${assetHistory.value} END`,
   }).from(assetHistory)
     .innerJoin(assets, eq(assetHistory.assetId, assets.id))
     .where(eq(assets.userId, profileId))
     .orderBy(assetHistory.date, assetHistory.createdAt, sql`asset_history.rowid`)
     .all()
+  const deletedRows = db.select({
+    assetId: deletedAssetHistory.assetId,
+    date: deletedAssetHistory.date,
+    value: deletedAssetHistory.value,
+  }).from(deletedAssetHistory)
+    .where(eq(deletedAssetHistory.userId, profileId))
+    .orderBy(deletedAssetHistory.date, deletedAssetHistory.createdAt, sql`deleted_asset_history.rowid`)
+    .all()
+  // sort ổn định nên thứ tự các mốc trong từng tài sản được giữ nguyên.
+  const rows = [...liveRows, ...deletedRows].sort((a, b) => a.date.localeCompare(b.date))
 
   if (rows.length === 0) return []
 
@@ -304,10 +332,9 @@ export function getNetWorthHistory(authUserId: string, limit?: number): NetWorth
     const addedThisMonth: string[] = []
     while (index < rows.length && rows[index].date.slice(0, 7) === month) {
       const row = rows[index++]
-      const value = row.type === 'debt' ? -row.value : row.value
       if (!values.has(row.assetId)) addedThisMonth.push(row.assetId)
-      netWorth += value - (values.get(row.assetId) ?? 0)
-      values.set(row.assetId, value)
+      netWorth += row.value - (values.get(row.assetId) ?? 0)
+      values.set(row.assetId, row.value)
     }
     const newAssets = addedThisMonth.reduce((sum, assetId) => sum + values.get(assetId)!, 0)
     result.push({ month, netWorth, newAssets })
@@ -345,6 +372,17 @@ function addMonths(date: string | null, months: number | null): string | null {
   return result.toLocaleDateString('sv')
 }
 
+/** Phần kỳ hạn đã qua (0 đến 1), tính theo ngày; thiếu ngày thì null. */
+function termElapsed(startDate: string | null, maturityDate: string | null): number | null {
+  if (!startDate || !maturityDate) return null
+  const start = Date.parse(startDate)
+  const term = Date.parse(maturityDate) - start
+  if (Number.isNaN(term)) return null
+  if (term <= 0) return 1
+  const passed = Date.parse(new Date().toLocaleDateString('sv')) - start
+  return Math.min(1, Math.max(0, passed / term))
+}
+
 function buildAssetOverviewItem(row: typeof assets.$inferSelect): AssetOverviewItem {
   const metadata = readMetadata(row.metadata)
   const quantity = numberValue(metadata.quantity)
@@ -354,28 +392,33 @@ function buildAssetOverviewItem(row: typeof assets.$inferSelect): AssetOverviewI
   const interestRate = numberValue(metadata.interestRate)
   const termMonths = numberValue(metadata.term)
   const startDate = dateValue(metadata.depositDate) ?? dateValue(metadata.startDate)
-  const costBasis = row.type === 'stock' && quantity !== null && avgBuyPrice !== null
+  const maturityDate = addMonths(startDate, termMonths)
+  const cost = row.type === 'stock' && quantity !== null && avgBuyPrice !== null
     ? Math.round(quantity * avgBuyPrice)
     : row.type === 'gold'
       ? purchaseAmount
       : row.type === 'savings'
         ? depositAmount
         : null
+  // Vốn bằng 0 (form để trống giá mua) nghĩa là chưa biết vốn.
+  const costBasis = cost !== null && cost > 0 ? cost : null
   const expectedInterest = row.type === 'savings' && depositAmount !== null && interestRate !== null && termMonths !== null
     ? Math.round(depositAmount * (interestRate / 100) * (termMonths / 12))
     : null
+  const elapsed = row.type === 'savings' ? termElapsed(startDate, maturityDate) : null
+  // Sổ tiết kiệm: lãi tạm tính theo số ngày đã gửi, không phải lãi lúc đáo hạn.
   const pnl = row.type === 'savings'
-    ? expectedInterest
-    : costBasis !== null && row.type !== 'debt'
+    ? expectedInterest !== null && elapsed !== null ? Math.round(expectedInterest * elapsed) : null
+    : costBasis !== null
       ? row.currentValue - costBasis
       : null
-  const pnlPercent = pnl !== null && costBasis && costBasis > 0 ? Math.round((pnl / costBasis) * 1000) / 10 : null
+  const pnlPercent = pnl !== null && costBasis !== null ? Math.round((pnl / costBasis) * 1000) / 10 : null
   const originalAmount = row.type === 'debt' ? numberValue(metadata.originalAmount) : null
   const paidAmount = originalAmount !== null ? Math.max(0, originalAmount - row.currentValue) : null
   const progressPercent = row.type === 'debt' && originalAmount && originalAmount > 0
     ? Math.min(100, Math.round((paidAmount! / originalAmount) * 100))
-    : row.type === 'savings' && startDate && termMonths && termMonths > 0
-      ? Math.min(100, Math.max(0, Math.round(((Date.now() - new Date(`${startDate}T00:00:00`).getTime()) / (termMonths * 30.4375 * 24 * 60 * 60 * 1000)) * 100)))
+    : elapsed !== null
+      ? Math.round(elapsed * 100)
       : null
 
   return {
@@ -393,7 +436,7 @@ function buildAssetOverviewItem(row: typeof assets.$inferSelect): AssetOverviewI
     interestRate,
     termMonths,
     startDate,
-    maturityDate: addMonths(startDate, termMonths),
+    maturityDate,
     expectedInterest,
     originalAmount,
     paidAmount,
@@ -410,8 +453,8 @@ function buildAssetOverviewGroups(items: AssetOverviewItem[]): AssetOverviewGrou
     const totalValue = groupItems.reduce((sum, item) => sum + item.currentValue, 0) * (type === 'debt' ? -1 : 1)
     const pnlValues = groupItems.map((item) => item.pnl).filter((value): value is number => value !== null)
     const pnl = pnlValues.length > 0 ? pnlValues.reduce((sum, value) => sum + value, 0) : null
-    // % chỉ tính trên các mục đã biết vốn; vốn bằng 0 (form để trống giá mua) sẽ thổi % lên.
-    const withCost = groupItems.filter((item) => item.pnl !== null && (item.costBasis ?? 0) > 0)
+    // % chỉ tính trên các mục đã biết vốn.
+    const withCost = groupItems.filter((item) => item.pnl !== null && item.costBasis !== null)
     const costBasis = withCost.reduce((sum, item) => sum + item.costBasis!, 0)
     const costedPnl = withCost.reduce((sum, item) => sum + item.pnl!, 0)
     return {
@@ -438,7 +481,8 @@ export function getAssetOverview(authUserId: string): AssetOverview {
   const hasNewAssets = history.length > 0 && history[history.length - 1].newAssets !== 0
   const netWorthDelta = previousPoint ? netWorthData.netWorth - previousPoint.netWorth : null
   const items = rows.map(buildAssetOverviewItem)
-  const investmentPnl = items.reduce((sum, item) => sum + (item.pnl ?? 0), 0)
+  const pnlValues = items.map((item) => item.pnl).filter((value): value is number => value !== null)
+  const investmentPnl = pnlValues.length > 0 ? pnlValues.reduce((sum, value) => sum + value, 0) : null
   return {
     netWorth: netWorthData.netWorth,
     goldPricePerLuong: profile.goldPricePerLuong,

@@ -60,7 +60,7 @@ async function runChild() {
   run(`INSERT INTO user_profiles (id,auth_user_id,display_name,currency,theme) VALUES (?,?,'A','VND','system'),(?,?,'B','VND','system')`, profileA, authA, profileB, authB)
   run(`INSERT INTO category_groups (id,user_id,name,type,sort_order,is_default) VALUES (?,?,'Chung','expense',1,1)`, group, profileA)
   run(`INSERT INTO categories (id,user_id,group_id,name,type,sort_order,is_default) VALUES (?,?,?,'Ăn uống','expense',1,1)`, food, profileA, group)
-  run(`INSERT INTO assets (id,user_id,type,name,current_value) VALUES (?,?,'bank','VPB',1000000000),(?,?,'cash','Tiền mặt',100000000)`, bank, profileA, cash, profileA)
+  run(`INSERT INTO assets (id,user_id,type,name,current_value) VALUES (?,?,'bank','VPB',1000000000),(?,?,'cash','Tiền mặt',1000000000)`, bank, profileA, cash, profileA)
 
   const count = (sql: string, ...args: any[]) => (sqlite.query(sql).get(...args) as any).n as number
   const txCount = () => count('SELECT COUNT(*) AS n FROM transactions')
@@ -184,6 +184,52 @@ async function runChild() {
   assert.match(JSON.stringify(nudge), /Chi 2\.000\.000đ - Ăn uống/)
   assert.doesNotMatch(JSON.stringify(nudge), /ngay bây giờ/)
   assert.equal(txCount(), 8)
+
+  // ─── 8. E7: lỗi DB quanh lúc ghi. Người dùng chỉ được mời gửi lại khi thật sự chưa ghi gì. ───
+  const balance = (id = cash) => count('SELECT current_value AS n FROM assets WHERE id = ?', id)
+  const failInserts = (table: string) => sqlite.run(`CREATE TRIGGER broken BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'boom'); END`)
+  const repair = () => sqlite.run('DROP TRIGGER broken')
+
+  // Không lưu được lịch sử chat: giao dịch đã ghi, nên vẫn trả lời như thường thay vì ném lỗi.
+  failInserts('ai_messages')
+  before = savedCount()
+  assert.equal(await ask('cà phê 45k', [callTools(coffee), say('Đã ghi: chi 45.000đ – Ăn uống.')]), 'Đã ghi: chi 45.000đ – Ăn uống.')
+  assert.equal(txCount(), 9)
+  assert.equal(savedCount(), before)
+  repair()
+
+  // Không ghi được nhật ký hành động: giao dịch cũng không được giữ lại, vì bot sẽ báo là chưa ghi.
+  failInserts('ai_actions')
+  const untouched = [txCount(), balance(), balance(bank)]
+  assert.match(await ask('cà phê 45k', [callTools(coffee), FAIL]), /thử lại/)
+  assert.match(await ask('rút 2 củ', [callTools(['create_transfer', { fromAccountId: `asset-${bank}`, toAccountId: `asset-${cash}`, amountVnd: 2_000_000 }]), FAIL]), /thử lại/)
+  assert.deepEqual([txCount(), balance(), balance(bank)], untouched, 'a write the bot reports as failed must leave nothing behind')
+  repair()
+
+  // ─── 9. Q2: chi vượt số dư vẫn được ghi, và câu trả lời luôn có cảnh báo dù model không nhắc ───
+  const WARNING = /số dư Tiền mặt đang âm/i
+  const spend = (amountVnd: number): [string, unknown] => ['create_transaction', { type: 'expense', amountVnd, categoryId: food }]
+  sqlite.run('UPDATE assets SET current_value = 10000000 WHERE id = ?', [cash]) // 100.000đ
+  assert.equal(await ask('ăn 100k', [callTools(spend(100_000)), say('Đã ghi: chi 100.000đ.')]), 'Đã ghi: chi 100.000đ.', 'exactly zero is not negative')
+  const overdrawn = await ask('ăn sáng 30k, xăng 50k', [callTools(spend(30_000), spend(50_000)), say('Đã ghi 2 khoản: 30.000đ và 50.000đ.')])
+  assert(overdrawn.startsWith('Đã ghi 2 khoản: 30.000đ và 50.000đ.'))
+  assert.match(overdrawn, WARNING)
+  assert.match(overdrawn, /80\.000đ/, 'shows the balance after the last expense')
+  assert.equal(overdrawn.match(/đang âm/g)?.length, 1, 'one warning per account')
+  assert.equal(balance(), -8_000_000)
+  assert(lastSaved()[1].content.startsWith(overdrawn), 'history keeps what the user saw')
+  const failedLater = await ask('ăn 20k', [callTools(spend(20_000)), FAIL])
+  assert.match(failedLater, /Chi 20\.000đ/)
+  assert.match(failedLater, WARNING)
+  // Số dư được bù trong cùng lượt thì không còn gì để cảnh báo.
+  const topUp: [string, unknown] = ['create_transfer', { fromAccountId: `asset-${bank}`, toAccountId: `asset-${cash}`, amountVnd: 1_000_000 }]
+  assert.doesNotMatch(await ask('ăn 20k rồi rút 1 củ', [callTools(spend(20_000)), callTools(topUp), say('Đã ghi và đã rút 1.000.000đ.')]), /đang âm/)
+  assert.equal(balance(), 88_000_000)
+  // Hoàn tác trong cùng lượt: khoản chi không còn.
+  assert.doesNotMatch(await ask('ăn 2 củ, à thôi', [callTools(spend(2_000_000)), callTools(['undo_last_action', {}]), say('Đã hoàn tác.')]), /đang âm/)
+  // Chỉ xem số liệu thì không cảnh báo.
+  sqlite.run('UPDATE assets SET current_value = -5000000 WHERE id = ?', [cash])
+  assert.equal(await ask('tổng tài sản', [callTools(['get_net_worth', {}]), say('Tổng tài sản ròng 1.000đ.')]), 'Tổng tài sản ròng 1.000đ.')
 
   console.log(JSON.stringify({ ok: true }))
   mock.stop(true)

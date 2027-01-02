@@ -89,6 +89,34 @@ describe('editing keeps the recorded value (B3)', () => {
   })
 })
 
+describe('a debt that has grown past the original loan (E2)', () => {
+  // Vay 60 triệu, cộng lãi thành 65 triệu qua nút cập nhật giá trị.
+  const grown = asset('debt', 65_000_000_00, { originalAmount: 60_000_000_00, interestRate: 9, startDate: '2026-01-01', term: 36 })
+
+  test('can still be renamed, and its value is left alone', () => {
+    const payload = edit(grown, { name: 'Vay mua xe', note: 'mới' })
+    expect([payload.name, payload.note, payload.currentValue]).toEqual(['Vay mua xe', 'mới', undefined])
+    expect(JSON.parse(payload.metadata!)).toEqual(JSON.parse(grown.metadata!))
+  })
+
+  test('the remaining amount may be edited on either side of the original loan', () => {
+    expect(edit(grown, { debtRemaining: '67000000' }).currentValue).toBe(67_000_000_00)
+    expect(edit(grown, { debtRemaining: '50000000' }).currentValue).toBe(50_000_000_00)
+    expect(edit(asset('debt', 42_000_000_00, { originalAmount: 60_000_000_00 }), { debtRemaining: '61000000' }).currentValue).toBe(61_000_000_00)
+  })
+
+  test('impossible amounts are still refused', () => {
+    const save = (changes: Partial<FormState>) => assetPayload({ ...formFromAsset(grown), ...changes }, grown, GOLD_PRICE)
+    expect(save({ debtRemaining: '-1' })).toHaveProperty('error')
+    expect(save({ debtOriginalAmount: '0' })).toHaveProperty('error')
+  })
+
+  test('turning another asset into a debt is checked like a new debt', () => {
+    const source = asset('cash', 10_000_00)
+    expect(assetPayload({ ...formFromAsset(source), type: 'debt', debtOriginalAmount: '1', debtRemaining: '2' }, source, GOLD_PRICE)).toHaveProperty('error')
+  })
+})
+
 describe('notes (B2)', () => {
   const noted = asset('cash', 1_000_00, null, 'ghi chú cũ')
   test('clearing the note of an existing asset is sent as an empty note', () => {

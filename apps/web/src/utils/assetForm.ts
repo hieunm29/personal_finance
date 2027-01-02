@@ -82,7 +82,9 @@ export function assetPayload(
   } else if (form.type === 'debt') {
     const originalAmount = cents(form.debtOriginalAmount)
     const remaining = cents(form.debtRemaining)
-    if (originalAmount <= 0 || remaining < 0 || remaining > originalAmount) return { error: 'Số dư nợ phải nằm trong khoảng từ 0 đến khoản vay gốc' }
+    if (originalAmount <= 0 || remaining < 0) return { error: 'Khoản vay gốc phải lớn hơn 0 và số còn nợ không được âm' }
+    // Khoản nợ đang có được phép lớn hơn gốc, vì lãi cộng dồn.
+    if (asset?.type !== 'debt' && remaining > originalAmount) return { error: 'Số dư nợ phải nằm trong khoảng từ 0 đến khoản vay gốc' }
     currentValue = remaining
     metadata = { originalAmount, interestRate: Number(form.debtInterestRate) || 0, startDate: form.debtStartDate, term: Number(form.debtTerm) || 0 }
   } else if (form.type === 'real_estate') {

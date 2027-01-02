@@ -19,6 +19,15 @@ import type { ToolContext } from './index'
  * KHÔNG nằm trong inputSchema → model không thể truy cập dữ liệu người khác.
  */
 export function buildTransactionTools(ctx: ToolContext) {
+  /** Giao dịch và nhật ký hoàn tác được ghi cùng nhau: lỗi ở nhật ký thì giao dịch cũng không được giữ lại. */
+  function recordAction<T extends { id: string }>(kind: string, summary: string, create: () => T): T {
+    return db.transaction(() => {
+      const created = create()
+      db.insert(aiActions).values({ userId: getProfileIdByAuthUser(ctx.authUserId), kind, refId: created.id, summary }).run()
+      return created
+    })
+  }
+
   const createTransactionTool = betaTool({
     name: 'create_transaction',
     description:
@@ -53,7 +62,8 @@ export function buildTransactionTools(ctx: ToolContext) {
       if (!category) toolFail(`categoryId "${input.categoryId}" không tồn tại. Chọn lại từ danh sách trong system prompt.`)
       if (category.type !== input.type) toolFail(`Danh mục "${category.name}" là loại ${category.type}, không khớp với ${input.type}.`)
 
-      const created = createTransaction(ctx.authUserId, {
+      const summary = `${input.type === 'income' ? 'Thu' : 'Chi'} ${input.amountVnd.toLocaleString('vi-VN')}đ - ${category.name}`
+      const created = recordAction('create_transaction', summary, () => createTransaction(ctx.authUserId, {
         type: input.type,
         amount: vndToCents(input.amountVnd),
         categoryId: input.categoryId,
@@ -61,15 +71,7 @@ export function buildTransactionTools(ctx: ToolContext) {
         date: input.date || todayVN(),
         note: clampNote(input.note),
         isRecurring: false,
-      })
-
-      const summary = `${input.type === 'income' ? 'Thu' : 'Chi'} ${input.amountVnd.toLocaleString('vi-VN')}đ - ${category.name}`
-      db.insert(aiActions).values({
-        userId: getProfileIdByAuthUser(ctx.authUserId),
-        kind: 'create_transaction',
-        refId: created.id,
-        summary,
-      }).run()
+      }))
 
       return json({
         ok: true,
@@ -78,6 +80,8 @@ export function buildTransactionTools(ctx: ToolContext) {
         amountVnd: centsToVnd(created.amount),
         category: created.category?.name,
         account: created.wallet?.name ?? created.asset?.name,
+        // Ví kiểu cũ không theo dõi số dư.
+        accountBalanceVnd: created.assetId ? centsToVnd(created.asset!.currentValue) : undefined,
         date: created.date,
         note: created.note,
       })
@@ -141,21 +145,14 @@ export function buildTransactionTools(ctx: ToolContext) {
       if (from.id === to.id) toolFail('Tài khoản nguồn và đích trùng nhau.')
 
       // Lỗi nghiệp vụ (vd số dư không đủ) từ service được gửi lại cho model để báo người dùng.
-      const created = createTransfer(ctx.authUserId, {
+      const summary = `Chuyển ${input.amountVnd.toLocaleString('vi-VN')}đ: ${from.name} → ${to.name}`
+      const created = recordAction('create_transfer', summary, () => createTransfer(ctx.authUserId, {
         fromAccountId: from.id,
         toAccountId: to.id,
         amount: vndToCents(input.amountVnd),
         date: input.date || todayVN(),
         note: input.note,
-      })
-
-      const summary = `Chuyển ${input.amountVnd.toLocaleString('vi-VN')}đ: ${from.name} → ${to.name}`
-      db.insert(aiActions).values({
-        userId: getProfileIdByAuthUser(ctx.authUserId),
-        kind: 'create_transfer',
-        refId: created.id,
-        summary,
-      }).run()
+      }))
 
       return json({
         ok: true,

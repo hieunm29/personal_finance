@@ -69,6 +69,13 @@ async function setup() {
     /** { '2026-11': 100, ... } */
     history: async (user = 'auth-a') =>
       Object.fromEntries(((await ok('GET', '/assets/networth-history', undefined, user)) as any[]).map((point) => [point.month, point.netWorth])),
+    /** Giá trị tới ngày hôm nay của một tài sản, nhóm của nó và ô "Lãi/lỗ đầu tư". */
+    profit: async (id: string) => {
+      const overview = await ok('GET', '/assets/overview')
+      const group = overview.groups.find((item: any) => item.items.some((row: any) => row.id === id))
+      const item = group.items.find((row: any) => row.id === id)
+      return { item: [item.pnl, item.pnlPercent], group: [group.pnl, group.pnlPercent], total: overview.investmentPnl }
+    },
     newAssets: async () =>
       Object.fromEntries(((await ok('GET', '/assets/networth-history')) as any[]).map((point) => [point.month, point.newAssets])),
     overview: () => ok('GET', '/assets/overview'),
@@ -278,6 +285,149 @@ const scenarios: Record<string, (ctx: Ctx) => Promise<void>> = {
     // Form để trống giá mua lưu avgBuyPrice = 0: chưa biết vốn thì không được kéo % lên.
     await ctx.add('stock', 90_000, stock(10, 0))
     assert.equal((await group()).pnlPercent, 50)
+  },
+
+  // ─── Gói 7 ───
+  'Q2 a negative balance never pushes the allocation above 100%': async (ctx) => {
+    const cash = await ctx.add('cash', 1_000)
+    await ctx.add('bank', 10_200)
+    await ctx.spend(cash, 1_200, '2026-11-15')
+    const expected = [['bank', 10_200, 100], ['cash', -200, 0]]
+    const { byType, netWorth, totalAssets } = await ctx.ok('GET', '/assets/networth')
+    assert.deepEqual(byType.map((item: any) => [item.type, item.totalValue, item.percentage]).sort(), expected)
+    assert.deepEqual([netWorth, totalAssets], [10_000, 10_000], 'the overdrawn account still lowers the totals')
+    assert.deepEqual((await ctx.overview()).allocation, byType)
+    assert.deepEqual((await ctx.botNetWorth()).allocation.map((item: any) => item.percentage).sort(), [0, 100])
+  },
+
+  'Q2 the allocation has no broken numbers when every balance is negative': async (ctx) => {
+    await ctx.spend(await ctx.add('cash', 0), 500, '2026-11-15')
+    assert.deepEqual((await ctx.ok('GET', '/assets/networth')).byType.map((item: any) => [item.totalValue, item.percentage]), [[-500, 0]])
+  },
+
+  'Q4 savings interest grows day by day and stops at maturity': async (ctx) => {
+    const id = await ctx.add('savings', 10_000_000_000, { depositDate: '2026-11-15', term: 12, depositAmount: 10_000_000_000, interestRate: 6 })
+    assert.deepEqual(await ctx.profit(id), { item: [0, 0], group: [0, 0], total: 0 })
+    const interest: Record<string, number> = {
+      '2026-11-16': 1_643_836, '2027-01-27': 120_000_000, // 73 ngày = 1/5 kỳ hạn
+      '2027-11-14': 598_356_164, '2027-11-15': 600_000_000, '2028-06-01': 600_000_000,
+    }
+    for (const [date, pnl] of Object.entries(interest)) {
+      today(date)
+      const percent = Math.round(pnl / 10_000_000) / 10
+      assert.deepEqual(await ctx.profit(id), { item: [pnl, percent], group: [pnl, percent], total: pnl }, date)
+    }
+    const overview = await ctx.overview()
+    const [item] = overview.groups[0].items
+    assert.equal(item.expectedInterest, 600_000_000, 'interest at maturity is still reported on its own')
+    assert.equal(item.progressPercent, 100)
+    assert.deepEqual([item.currentValue, overview.netWorth, overview.netWorthDelta], [10_000_000_000, 10_000_000_000, 0], 'interest is not money in the account yet')
+  },
+
+  'Q4 interest is zero before the deposit date and unknown without one': async (ctx) => {
+    const book = { term: 1, depositAmount: 1_000_000, interestRate: 12 }
+    const future = await ctx.add('savings', 1_000_000, { ...book, depositDate: '2026-12-01' })
+    assert.deepEqual((await ctx.profit(future)).item, [0, 0])
+    const undated = await ctx.add('savings', 1_000_000, book)
+    assert.deepEqual((await ctx.profit(undated)).item, [null, null])
+    assert.equal((await ctx.overview()).investmentPnl, 0)
+  },
+
+  'Q4 updating the value of a savings book by hand does not change its interest': async (ctx) => {
+    const id = await ctx.add('savings', 1_000_000, { depositDate: '2026-01-31', term: 1, depositAmount: 1_000_000, interestRate: 12 })
+    await ctx.ok('PUT', `/assets/${id}/value`, { newValue: 1_500_000 })
+    assert.deepEqual((await ctx.profit(id)).item, [10_000, 1])
+  },
+
+  'E1 an investment without a purchase price has no profit or loss': async (ctx) => {
+    const ids = [
+      await ctx.add('stock', 90_000, { ticker: 'AAA', quantity: 10, avgBuyPrice: 0 }), // form để trống giá mua
+      await ctx.add('stock', 80_000, { ticker: 'BBB', quantity: 10 }),
+      await ctx.add('gold', undefined, { unit: 'luong', quantity: 1 }),
+      await ctx.add('gold', undefined, { unit: 'luong', quantity: 1, purchaseAmount: 0 }),
+    ]
+    for (const id of ids) assert.deepEqual(await ctx.profit(id), { item: [null, null], group: [null, null], total: null })
+  },
+
+  'E1 totals count only the investments with a known cost': async (ctx) => {
+    const unknown = await ctx.add('stock', 90_000, { ticker: 'AAA', quantity: 10, avgBuyPrice: 0 })
+    const losing = await ctx.add('stock', 8_000, { ticker: 'BBB', quantity: 10, avgBuyPrice: 1_000 })
+    await ctx.add('gold', undefined, { unit: 'luong', quantity: 1, purchaseAmount: 4_000 }) // giá 10.000
+    assert.deepEqual(await ctx.profit(losing), { item: [-2_000, -20], group: [-2_000, -20], total: 4_000 })
+    assert.deepEqual((await ctx.profit(unknown)).item, [null, null])
+    assert.equal((await ctx.overview()).totalAssets, 108_000, 'its value still counts as an asset')
+  },
+
+  'E3 deleting an asset keeps what it was worth in past months': async (ctx) => {
+    const bank = await ctx.add('bank', 10_000)
+    const stock = await ctx.add('stock', 4_000)
+    const debt = await ctx.add('debt', 1_000)
+    today('2026-12-10')
+    await ctx.ok('PUT', `/assets/${stock}/value`, { newValue: 6_000 })
+    await ctx.ok('PUT', `/assets/${stock}/value`, { newValue: 5_000 })
+    today('2027-01-10')
+    await ctx.ok('DELETE', `/assets/${stock}`)
+    await ctx.ok('DELETE', `/assets/${debt}`)
+    assert.deepEqual(await ctx.history(), { '2026-11': 13_000, '2026-12': 14_000, '2027-01': 10_000 })
+    assert.equal((await ctx.overview()).netWorthDelta, -4_000)
+    // Ghi tiền bán vào tài khoản: tháng này không có lãi giả.
+    await ctx.ok('PUT', `/assets/${bank}/value`, { newValue: 14_000 })
+    assert.equal((await ctx.overview()).netWorthDelta, 0)
+    today('2027-02-10')
+    assert.deepEqual(await ctx.history(), { '2026-11': 13_000, '2026-12': 14_000, '2027-01': 14_000, '2027-02': 14_000 })
+    assert.deepEqual((await ctx.ok('GET', '/assets')).map((row: any) => row.id), [bank])
+  },
+
+  'E3 an asset entered by mistake can be removed from past months too': async (ctx) => {
+    await ctx.add('bank', 10_000)
+    const keep = await ctx.add('stock', 4_000)
+    const mistake = await ctx.add('stock', 900_000)
+    today('2026-12-10')
+    await ctx.ok('DELETE', `/assets/${keep}?removeHistory=false`)
+    await ctx.ok('DELETE', `/assets/${mistake}?removeHistory=true`)
+    assert.deepEqual(await ctx.history(), { '2026-11': 14_000, '2026-12': 10_000 })
+  },
+
+  'E3 an unreadable choice deletes nothing': async (ctx) => {
+    const id = await ctx.add('bank', 10_000)
+    assert.equal((await ctx.call('DELETE', `/assets/${id}?removeHistory=yes`)).status, 400)
+    assert.equal((await ctx.ok('GET', '/assets')).length, 1)
+  },
+
+  'E3 past months survive when the last asset is deleted': async (ctx) => {
+    const id = await ctx.add('bank', 10_000)
+    today('2026-12-10')
+    await ctx.ok('DELETE', `/assets/${id}`)
+    assert.deepEqual(await ctx.history(), { '2026-11': 10_000, '2026-12': 0 })
+  },
+
+  'E3 a refused or failed delete leaves the history alone': async (ctx) => {
+    const id = await ctx.add('bank', 10_000)
+    const used = await ctx.add('cash', 5_000)
+    await ctx.spend(used, 1_000, '2026-11-15')
+    today('2026-12-10')
+    const before = await ctx.history()
+    assert.equal((await ctx.call('DELETE', `/assets/${used}`)).status, 409)
+    ctx.sqlite.run(`CREATE TRIGGER fail_delete BEFORE DELETE ON assets BEGIN SELECT RAISE(ABORT, 'boom'); END`)
+    assert.equal((await ctx.call('DELETE', `/assets/${id}`)).status, 500)
+    assert.deepEqual(await ctx.history(), before)
+  },
+
+  'E3 kept history is private and disappears with its owner': async (ctx) => {
+    const id = await ctx.add('bank', 10_000)
+    await ctx.add('bank', 777, undefined, 'auth-b')
+    today('2026-12-10')
+    assert.equal((await ctx.call('DELETE', `/assets/${id}`, undefined, 'auth-b')).status, 404)
+    assert.equal((await ctx.call('DELETE', `/assets/${id}?removeHistory=true`, undefined, 'auth-b')).status, 404)
+    assert.deepEqual(await ctx.history(), { '2026-11': 10_000, '2026-12': 10_000 })
+    await ctx.ok('DELETE', `/assets/${id}`)
+    assert.deepEqual(await ctx.history('auth-b'), { '2026-11': 777, '2026-12': 777 })
+
+    ctx.sqlite.run(`DELETE FROM transactions`)
+    ctx.sqlite.run(`DELETE FROM user_profiles WHERE id = 'pa'`)
+    const tables = ctx.sqlite.query(`SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c ON c.name = 'user_id' WHERE m.type = 'table'`).all() as { name: string }[]
+    for (const { name } of tables) assert.equal((ctx.sqlite.query(`SELECT COUNT(*) AS n FROM "${name}" WHERE user_id = 'pa'`).get() as any).n, 0, name)
+    assert.deepEqual(await ctx.history('auth-b'), { '2026-11': 777, '2026-12': 777 })
   },
 }
 

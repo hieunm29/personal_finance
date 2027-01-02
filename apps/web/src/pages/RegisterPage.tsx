@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Link } from 'react-router'
 import { signUpSchema, type SignUpInput } from '@pf/shared'
 import { authClient } from '../lib/auth-client'
+import { signUpErrorMessage } from '../utils/signUpError'
 
 export default function RegisterPage() {
   const [serverError, setServerError] = useState('')
@@ -25,11 +26,7 @@ export default function RegisterPage() {
     })
 
     if (error) {
-      if (error.code === 'USER_ALREADY_EXISTS') {
-        setServerError('Email này đã được đăng ký')
-      } else {
-        setServerError(error.message ?? 'Đã có lỗi xảy ra, vui lòng thử lại')
-      }
+      setServerError(signUpErrorMessage(error))
       return
     }
 

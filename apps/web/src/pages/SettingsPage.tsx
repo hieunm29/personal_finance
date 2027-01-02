@@ -125,6 +125,7 @@ function ProfileSection() {
           <select
             id="currency"
             {...register('currency')}
+            aria-describedby="currency-hint"
             className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
           >
             {CURRENCIES.map((c) => (
@@ -133,6 +134,7 @@ function ProfileSection() {
               </option>
             ))}
           </select>
+          <p id="currency-hint" className="mt-1 text-sm text-gray-500">Chỉ đổi ký hiệu tiền tệ. Số tiền giữ nguyên, không quy đổi theo tỷ giá.</p>
         </div>
 
         <div>

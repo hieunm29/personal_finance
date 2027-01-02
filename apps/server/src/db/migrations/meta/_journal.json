@@ -57,6 +57,13 @@
       "when": 1798822439922,
       "tag": "0007_asset_history_baseline",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1798851722232,
+      "tag": "0008_deleted_asset_history",
+      "breakpoints": true
     }
   ]
 }

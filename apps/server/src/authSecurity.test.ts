@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 /**
- * D2: ai được tạo tài khoản. D3: đổi mật khẩu đăng xuất thiết bị khác.
+ * D2: ai được tạo tài khoản. E6: đăng ký hỏng giữa chừng. D3: đổi mật khẩu đăng xuất thiết bị khác.
  * Mỗi kịch bản chạy trong tiến trình con, vì NODE_ENV và ALLOW_SIGNUP được đọc lúc khởi động.
  */
 const CHILD_FLAG = 'PF_AUTH_SECURITY_CHILD'
@@ -58,7 +58,7 @@ async function setup() {
     expect(result.body.message).toMatch(/không nhận đăng ký/)
     expect(result.cookies).toEqual([])
   }
-  return { count, device, expectClosed }
+  return { count, device, expectClosed, sqlite }
 }
 
 const scenarios: Record<string, () => Promise<void>> = {
@@ -95,6 +95,33 @@ const scenarios: Record<string, () => Promise<void>> = {
     const { count, device } = await setup()
     for (const email of ['first@example.com', 'second@example.com']) expect((await device().signUp(email)).status).toBe(200)
     expect(count('user_profiles')).toBe(2)
+    // E5: trang Đăng ký dịch câu báo theo mã này (apps/web/src/utils/signUpError.ts)
+    const duplicate = await device().signUp('first@example.com')
+    expect([duplicate.status, duplicate.body.code]).toEqual([422, 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL'])
+  },
+  'seed-failure': async () => {
+    const { count, device, sqlite } = await setup()
+    const rows = () => [count('user'), count('account'), count('session'), count('user_profiles'), count('assets')]
+    // Tên bảng là bước hỏng: danh mục đầu tiên, rồi tài khoản tiền mặt (bước cuối cùng).
+    const steps = process.env.NODE_ENV === 'production' ? ['categories'] : ['categories', 'assets']
+    for (const [index, table] of steps.entries()) {
+      const email = `owner${index}@example.com`
+      const before = rows()
+      sqlite.run(`CREATE TRIGGER broken BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'boom'); END`)
+      const failed = await device().signUp(email)
+      expect(failed.status).toBe(500)
+      // Câu này hiện nguyên văn trên trang Đăng ký
+      expect(failed.body.code).toBe('SIGNUP_FAILED')
+      expect(failed.body.message).toMatch(/đăng ký lại/)
+      expect(failed.cookies).toEqual([])
+      expect(rows()).toEqual(before)
+      sqlite.run('DROP TRIGGER broken')
+
+      const owner = device()
+      expect((await owner.signUp(email)).status).toBe(200)
+      expect(await owner.apiStatus()).toBe(200)
+      expect(rows()).toEqual(before.map((n) => n + 1))
+    }
   },
   'production-existing': async () => {
     const { device, expectClosed } = await setup()
@@ -191,5 +218,9 @@ if (scenario) {
     run('open', { NODE_ENV: 'development' })
     run('production-existing')
   }), 30_000)
+  test('E6 đăng ký hỏng giữa chừng không để lại gì và đăng ký lại được ngay', () => {
+    withDirectory((run) => run('seed-failure'))
+    withDirectory((run) => run('seed-failure', { NODE_ENV: 'development' }))
+  }, 30_000)
   test('D3 đổi mật khẩu đăng xuất ngay mọi thiết bị khác', () => withDirectory((run) => run('change-password', { NODE_ENV: 'development' })), 30_000)
 }

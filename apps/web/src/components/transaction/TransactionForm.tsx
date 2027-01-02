@@ -13,6 +13,7 @@ import { useCategories } from '../../hooks/useCategories'
 import { useWallets } from '../../hooks/useWallets'
 import { useAssets } from '../../hooks/useAssets'
 import { useCreateTransaction, useCreateTransfer, useUpdateTransaction } from '../../hooks/useTransactions'
+import { overdrawnAccounts } from '../../utils/balance'
 import { formatCurrency } from '../../utils/format'
 import { editTransactionPayload, initialRecurrence, recurrenceHint } from '../../utils/recurrence'
 import TransactionCategoryIcon from './TransactionCategoryIcon'
@@ -336,6 +337,11 @@ export default function TransactionForm({ mode, transactionId, defaultValues, on
     return wallets.length ? [{ label: 'Ví', options: wallets }, ...accountGroups] : accountGroups
   }, [walletsData?.data, accountGroups])
   const isLoading = walletsLoading || assetsLoading
+  const overdrawn = overdrawnAccounts(
+    accountGroups.flatMap((group) => group.options),
+    { type: selectedType, amount: watch('amount'), walletId: watch('walletId') },
+    mode === 'edit' ? initialValues : undefined,
+  )
   const createMutation = useCreateTransaction()
   const createTransferMutation = useCreateTransfer()
   const updateMutation = useUpdateTransaction(transactionId ?? '')
@@ -387,6 +393,7 @@ export default function TransactionForm({ mode, transactionId, defaultValues, on
     </>}
     <NoteField register={register} error={errors.note?.message} modal={modal} />
     {!isTransfer && <RecurringField enabled={isRecurring} interval={recurrenceInterval} setEnabled={(value) => setValue('isRecurring', value, { shouldDirty: true, shouldValidate: true })} setInterval={(value) => setValue('recurrenceInterval', value, { shouldDirty: true, shouldValidate: true })} modal={modal} running={savedRecurrence.isRecurring} hint={recurrenceText} applyToFuture={applyToFuture} setApplyToFuture={setApplyToFuture} />}
+    {overdrawn.map((account, index) => <p key={index} className={modal ? 'txf-warning' : 'text-sm text-amber-800'} role="status">Số dư {account.name} sẽ âm: {formatCurrency(account.balance, 'VND')}. Bạn vẫn lưu được.</p>)}
     {activeMutation.error && <p className={modal ? 'txf-server-error' : 'text-sm text-red-600'} role="alert">{activeMutation.error.message}</p>}
   </>
   if (!modal) return <form onSubmit={handleSubmit((data) => onSubmit(data))} className="space-y-4">{formBody}<div className="flex gap-3 pt-1"><button type="submit" disabled={isSubmitting || activeMutation.isPending} className="flex-1 rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50">{activeMutation.isPending ? 'Đang lưu...' : 'Lưu giao dịch'}</button>{onCancel && <button type="button" onClick={onCancel} className="rounded-md border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Hủy</button>}</div></form>

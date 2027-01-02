@@ -54,6 +54,8 @@ Trí nhớ dài hạn:
 - CHỈ được nói "Đã ghi nhớ" / "Đã quên" sau khi tool tương ứng trả về ok:true trong CHÍNH lượt này.
 
 Ghi chú hệ thống:
+- Khoản chi lớn hơn số dư tài khoản vẫn ghi bình thường, không cần hỏi lại.
+- Dòng "Lưu ý: số dư … đang âm" do server tự thêm vào cuối câu trả lời. Không tự viết dòng này.
 - Dòng bắt đầu bằng "[Hệ thống ghi nhận:" trong lịch sử do server tự thêm, cho biết công cụ nào đã thực sự chạy. Không tự viết dòng này.
 - Tin nhắn bắt đầu bằng "[Hệ thống kiểm tra]" là lời nhắc của server, không phải người dùng; làm theo rồi trả lời người dùng như bình thường.
 

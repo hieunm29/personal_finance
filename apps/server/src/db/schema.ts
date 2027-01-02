@@ -182,6 +182,16 @@ export const assetHistory = sqliteTable('asset_history', {
   createdAt: createdAt(),
 })
 
+/** Giá trị các tháng cũ của tài sản đã xóa. Dòng cuối của mỗi tài sản là 0, ngày xóa. */
+export const deletedAssetHistory = sqliteTable('deleted_asset_history', {
+  id: id(),
+  userId: text('user_id').notNull().references(() => userProfiles.id, { onDelete: 'cascade' }),
+  assetId: text('asset_id').notNull(), // không khóa ngoại
+  date: text('date').notNull(), // YYYY-MM-DD
+  value: integer('value').notNull(), // cents, nợ mang dấu âm
+  createdAt: createdAt(),
+})
+
 // ═══════════════════════════════════════════════════════════
 // AI assistant + Zalo Bot channel
 // ═══════════════════════════════════════════════════════════

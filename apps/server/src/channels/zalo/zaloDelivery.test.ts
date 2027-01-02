@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-/** Zalo treo không được làm kẹt hàng đợi (B18); lỗi DB lúc chống trùng không được nuốt tin (B19). */
+/** Zalo treo không được làm kẹt hàng đợi (B18); lỗi DB không được nuốt tin (B19 lúc chống trùng, E7 sau đó). */
 const CHILD = 'PF_ZALO_DELIVERY_CHILD'
 
 function applyMigrations(sqlite: any) {
@@ -22,16 +22,19 @@ async function runChild() {
   const { createZaloWebhook } = await import('./webhook')
   const sent: string[] = []
   const handled: string[] = []
+  let zaloDown = false
+  const failedSends: string[] = []
   const { route, waitIdle } = createZaloWebhook({
-    runAgent: async ({ text }) => { handled.push(text); return 'xong' },
-    sendMessage: async (_chatId, text) => { sent.push(text) },
+    runAgent: async ({ text }) => { if (text === 'hỏng') throw new Error('database is locked'); handled.push(text); return 'xong' },
+    sendMessage: async (_chatId, text) => { if (zaloDown) { failedSends.push(text); throw new Error('Zalo lỗi') } sent.push(text) },
+    downloadImage: async () => ({ mediaType: 'image/png', base64: '' }),
     sendTyping: async () => {},
     secret: () => 's',
   })
-  const post = async (id: string, text: string) => {
+  const post = async (id: string, text: string, image = false) => {
     const response = await route.request('/', {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-bot-api-secret-token': 's' },
-      body: JSON.stringify({ event_name: 'message.text.received', message: { message_id: id, text, from: { id: 'zalo-1' }, chat: { id: 'zalo-1' } } }),
+      body: JSON.stringify({ event_name: `message.${image ? 'image' : 'text'}.received`, message: { message_id: id, ...(image ? { photo_url: 'https://x/y.png', caption: text } : { text }), from: { id: 'zalo-1' }, chat: { id: 'zalo-1' } } }),
     })
     await waitIdle()
     return response.status
@@ -52,6 +55,35 @@ async function runChild() {
   sqlite.run('ALTER TABLE hidden RENAME TO zalo_processed_messages')
   assert.equal(await post('m3', 'hai'), 200)
   assert.deepEqual([handled, sent.at(-1)], [['một', 'hai'], 'xong'], 'sending it again works after the database recovers')
+
+  // ─── E7: lỗi sau bước chống trùng. Chưa ghi gì nên mời gửi lại, đúng một lần cho mỗi tin. ───
+  const assertToldOnce = async (id: string, text: string, image = false) => {
+    const [before, done] = [sent.length, handled.length]
+    assert.equal(await post(id, text, image), 200)
+    assert.equal(sent.length, before + 1, `${id} (${text}): the user is told once`)
+    assert.match(sent.at(-1)!, /chưa xử lý được/i)
+    assert.match(sent.at(-1)!, /gửi lại/)
+    assert.equal(handled.length, done)
+  }
+  sqlite.run(`INSERT INTO zalo_link_codes (code,user_id,expires_at) VALUES ('ABC','pa','2999-01-01T00:00:00.000Z')`)
+  sqlite.run('ALTER TABLE zalo_links RENAME TO hidden')
+  await assertToldOnce('e1', 'cà phê 45k')
+  await assertToldOnce('e2', 'hóa đơn', true)
+  await assertToldOnce('e3', '/unlink')
+  await assertToldOnce('e4', '/link ABC')
+  sqlite.run('ALTER TABLE hidden RENAME TO zalo_links')
+  assert.equal(await post('e4b', '/link ABC'), 200)
+  assert.match(sent.at(-1)!, /Liên kết thành công/, 'the same code still works when sent again')
+  await assertToldOnce('e5', 'hỏng')
+  await assertToldOnce('e6', 'hỏng', true)
+  assert.equal(await post('e7', 'cà phê 45k'), 200)
+  assert.deepEqual([handled.at(-1), sent.at(-1)], ['cà phê 45k', 'xong'], 'the next message works')
+
+  // Đã xử lý xong mà Zalo không nhận câu trả lời: không được bảo gửi lại, vì có thể đã ghi giao dịch.
+  zaloDown = true
+  assert.equal(await post('e8', 'ăn trưa 50k'), 200)
+  assert.equal(handled.at(-1), 'ăn trưa 50k')
+  assert.deepEqual(failedSends, ['xong'])
   console.log(JSON.stringify({ ok: true }))
   sqlite.close()
 }
@@ -94,6 +126,6 @@ else {
       }
     })
 
-    test('B19 a database error is not treated as a duplicate message', runIsolated, 20_000)
+    test('B19 E7 a database error never swallows a message', runIsolated, 20_000)
   })
 }

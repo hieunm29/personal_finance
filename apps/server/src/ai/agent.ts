@@ -3,7 +3,7 @@ import { aiConfig } from './config'
 import { getAnthropicClient } from './client'
 import { loadFacts, loadHistory, saveTurn } from './memory'
 import { BASE_SYSTEM_PROMPT, buildFactsPrompt, buildUserContextPrompt, withDateHeader } from './prompts/systemPrompt'
-import { checkReply, finalizeReply, buildActionNote, describeWrites, stripActionNotes } from './guard'
+import { checkReply, finalizeReply, buildActionNote, describeWrites, stripActionNotes, withBalanceWarnings } from './guard'
 import { buildTools, type ToolCallRecord } from './tools'
 import { todayVN } from './tools/helpers'
 import { getProfileIdByAuthUser, getUserFinanceContext } from './userContext'
@@ -39,6 +39,8 @@ const IMAGE_TURN_MARK = '[Ảnh gửi kèm]'
  *  5. Lưu lượt chat (kèm ghi chú hành động thật) vào DB làm "trí nhớ"
  *
  * Hàm này KHÔNG biết gì về Zalo → có thể dùng lại cho Telegram, web chat, CLI test.
+ *
+ * Hàm chỉ ném lỗi khi chưa ghi gì, nên nơi gọi được phép mời người dùng gửi lại.
  */
 export async function runAgent({ authUserId, text, channel = 'zalo', image }: AgentInput): Promise<string> {
   if (!aiConfig.enabled) return 'Trợ lý AI đang tạm tắt.'
@@ -118,9 +120,16 @@ export async function runAgent({ authUserId, text, channel = 'zalo', image }: Ag
     reply = done
   }
 
+  reply = withBalanceWarnings(reply, callLog)
+
   // Lưu kèm ghi chú hành động thật để lần sau model thấy "nói đã ghi" luôn đi cùng "gọi tool".
   const savedText = image ? `${IMAGE_TURN_MARK}${text ? ` ${text}` : ''}` : text
-  saveTurn(profileId, savedText, `${reply}\n${buildActionNote(callLog)}`, channel)
+  try {
+    saveTurn(profileId, savedText, `${reply}\n${buildActionNote(callLog)}`, channel)
+  } catch (error) {
+    // Có thể đã ghi giao dịch: vẫn trả lời, nếu không người dùng gửi lại và bị ghi hai lần.
+    console.error('[ai] lưu lịch sử chat lỗi', error)
+  }
   return reply
 }
 

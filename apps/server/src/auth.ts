@@ -48,7 +48,17 @@ export const auth = betterAuth({
             db.delete(userTable).where(eq(userTable.id, user.id)).run()
             throw signUpClosed()
           }
-          await seedUserData(user.id, user.name)
+          try {
+            await seedUserData(user.id, user.name)
+          } catch (error) {
+            // Không giữ tài khoản thiếu dữ liệu ban đầu, để đăng ký lại cùng email được ngay.
+            console.error('[auth] tạo dữ liệu ban đầu lỗi', error)
+            db.delete(userTable).where(eq(userTable.id, user.id)).run()
+            throw new APIError('INTERNAL_SERVER_ERROR', {
+              code: 'SIGNUP_FAILED',
+              message: 'Máy chủ gặp lỗi nên chưa tạo được tài khoản. Bạn đăng ký lại sau ít phút nhé.',
+            })
+          }
         },
       },
     },

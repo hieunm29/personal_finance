@@ -355,7 +355,7 @@ export interface AssetOverview {
   netWorthDeltaPercent: number | null
   totalAssets: number
   totalDebt: number
-  investmentPnl: number
+  investmentPnl: number | null
   allocation: AssetAllocationItem[]
   history: NetWorthHistoryPoint[]
   groups: AssetOverviewGroup[]

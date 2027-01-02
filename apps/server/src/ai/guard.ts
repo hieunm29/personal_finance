@@ -165,6 +165,24 @@ export function finalizeReply(reply: string, log: ToolCallRecord[]): string {
 }
 
 /**
+ * Thêm dòng cảnh báo cho mỗi tài khoản có khoản chi trong lượt mà số dư cuối lượt bị âm, không phụ thuộc
+ * model có nhắc hay không. Hoàn tác thì khoản trước đó không còn, nên chỉ xét các lần gọi sau nó.
+ */
+export function withBalanceWarnings(reply: string, log: ToolCallRecord[]): string {
+  const lastUndo = log.map((call) => call.ok && call.name === 'undo_last_action').lastIndexOf(true)
+  const accounts = new Map<string, { balanceVnd: number; spent: boolean }>()
+  for (const call of log.slice(lastUndo + 1)) {
+    for (const { account, balanceVnd, spent } of call.balances ?? []) {
+      accounts.set(account, { balanceVnd, spent: spent || (accounts.get(account)?.spent ?? false) })
+    }
+  }
+  const warnings = [...accounts]
+    .filter(([, { balanceVnd, spent }]) => spent && balanceVnd < 0)
+    .map(([name, { balanceVnd }]) => `Lưu ý: số dư ${name} đang âm (−${Math.abs(balanceVnd).toLocaleString('vi-VN')}đ).`)
+  return [reply, ...warnings].join('\n')
+}
+
+/**
  * Dòng ghi chú hành động thật, lưu kèm câu trả lời vào lịch sử. Khi đọc lại lịch sử, model thấy
  * rõ câu "Đã ghi…" luôn đi kèm một lần gọi tool thật → không học theo kiểu "chỉ nói mà không làm".
  */

@@ -61,8 +61,11 @@ assetRoute.put('/:id', zValidator('json', updateAssetSchema), (c) => {
   return c.json({ data: asset })
 })
 
-assetRoute.delete('/:id', (c) => {
-  deleteAsset(c.get('userId'), c.req.param('id'))
+const deleteQuerySchema = z.object({ removeHistory: z.enum(['true', 'false']).optional() })
+
+assetRoute.delete('/:id', zValidator('query', deleteQuerySchema), (c) => {
+  const { removeHistory } = c.req.valid('query')
+  deleteAsset(c.get('userId'), c.req.param('id'), { removeHistory: removeHistory === 'true' })
   return c.body(null, 204)
 })
 

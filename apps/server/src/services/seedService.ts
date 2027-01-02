@@ -21,52 +21,55 @@ export async function seedUserData(
 
   if (existing) return existing
 
-  // Create user profile
-  const [user] = db
-    .insert(userProfiles)
-    .values({
-      authUserId,
-      displayName: displayName ?? null,
-      currency: 'VND',
-      theme: 'system',
-    })
-    .returning()
-    .all()
-
-  // Seed default category groups and categories
-  for (const group of DEFAULT_CATEGORY_GROUPS) {
-    const [createdGroup] = db
-      .insert(categoryGroups)
+  // Lỗi giữa chừng thì không để lại hồ sơ dở dang (createAsset lồng được nhờ savepoint).
+  return db.transaction(() => {
+    // Create user profile
+    const [user] = db
+      .insert(userProfiles)
       .values({
-        userId: user.id,
-        name: group.name,
-        type: group.type,
-        color: group.color,
-        sortOrder: group.sortOrder,
-        isDefault: true,
+        authUserId,
+        displayName: displayName ?? null,
+        currency: 'VND',
+        theme: 'system',
       })
       .returning()
       .all()
 
-    for (const cat of group.categories) {
-      db.insert(categories)
+    // Seed default category groups and categories
+    for (const group of DEFAULT_CATEGORY_GROUPS) {
+      const [createdGroup] = db
+        .insert(categoryGroups)
         .values({
           userId: user.id,
-          groupId: createdGroup.id,
-          name: cat.name,
+          name: group.name,
           type: group.type,
-          icon: cat.icon,
-          color: cat.color,
-          sortOrder: cat.sortOrder,
+          color: group.color,
+          sortOrder: group.sortOrder,
           isDefault: true,
         })
-        .run()
+        .returning()
+        .all()
+
+      for (const cat of group.categories) {
+        db.insert(categories)
+          .values({
+            userId: user.id,
+            groupId: createdGroup.id,
+            name: cat.name,
+            type: group.type,
+            icon: cat.icon,
+            color: cat.color,
+            sortOrder: cat.sortOrder,
+            isDefault: true,
+          })
+          .run()
+      }
     }
-  }
 
-  // Tài khoản tiền mặt mặc định — là tài sản loại 'cash' để có số dư thật,
-  // tự cộng/trừ theo giao dịch và tính vào tổng tài sản.
-  createAsset(authUserId, { type: 'cash', name: 'Tiền mặt', currentValue: 0 })
+    // Tài khoản tiền mặt mặc định — là tài sản loại 'cash' để có số dư thật,
+    // tự cộng/trừ theo giao dịch và tính vào tổng tài sản.
+    createAsset(authUserId, { type: 'cash', name: 'Tiền mặt', currentValue: 0 })
 
-  return user
+    return user
+  })
 }
