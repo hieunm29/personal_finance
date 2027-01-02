@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 
 /**
  * D2: ai được tạo tài khoản. E6: đăng ký hỏng giữa chừng. D3: đổi mật khẩu đăng xuất thiết bị khác.
- * Mỗi kịch bản chạy trong tiến trình con, vì NODE_ENV và ALLOW_SIGNUP được đọc lúc khởi động.
+ * Mỗi kịch bản chạy trong tiến trình con, vì NODE_ENV, ALLOW_SIGNUP và PUBLIC_BASE_URL được đọc lúc khởi động.
  */
 const CHILD_FLAG = 'PF_AUTH_SECURITY_CHILD'
 const ORIGIN = 'http://localhost:5174'
@@ -190,6 +190,7 @@ if (scenario) {
             ...process.env,
             NODE_ENV: 'production',
             ALLOW_SIGNUP: '',
+            PUBLIC_BASE_URL: '',
             ...env,
             [CHILD_FLAG]: name,
             DATABASE_URL: `file:${join(directory, 'app.db')}`,
@@ -218,6 +219,12 @@ if (scenario) {
     run('open', { NODE_ENV: 'development' })
     run('production-existing')
   }), 30_000)
+  test('D2 dev có địa chỉ công khai (tunnel cho bot Zalo): khóa đăng ký như production', () => {
+    const tunnel = { NODE_ENV: 'development', PUBLIC_BASE_URL: 'https://example.trycloudflare.com' }
+    withDirectory((run) => run('production-first', tunnel))
+    withDirectory((run) => run('open', { ...tunnel, ALLOW_SIGNUP: 'true' }))
+    withDirectory((run) => run('open', { NODE_ENV: 'development', PUBLIC_BASE_URL: 'http://localhost:3000' }))
+  }, 30_000)
   test('E6 đăng ký hỏng giữa chừng không để lại gì và đăng ký lại được ngay', () => {
     withDirectory((run) => run('seed-failure'))
     withDirectory((run) => run('seed-failure', { NODE_ENV: 'development' }))

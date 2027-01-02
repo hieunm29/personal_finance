@@ -13,7 +13,7 @@
   - `asset_history` là giá trị tại **ngày ghi**, không bao giờ ghi lùi vào tháng cũ. Mọi đường tạo hoặc đổi giá trị tài sản phải ghi một mốc. Migration `0007` bổ sung dữ liệu cũ, tự chạy khi deploy.
   - Định kỳ: sửa hoặc xóa một kỳ chỉ tác động kỳ đó, trừ khi người dùng chọn khác (`applyToFuture`, `stopSchedule`). Bật lịch không ghi bù; lịch đang chạy mà máy chủ tắt thì vẫn ghi bù.
   - Lỗi zod đi qua `middleware/validate.ts`, trả câu tiếng Việt.
-  - Production chỉ cho đăng ký tài khoản đầu tiên, mở lại bằng `ALLOW_SIGNUP=true`. Đổi mật khẩu đăng xuất mọi thiết bị khác; đã tắt `cookieCache`.
+  - Production, và dev có `PUBLIC_BASE_URL` là https (mở qua tunnel), chỉ cho đăng ký tài khoản đầu tiên, mở lại bằng `ALLOW_SIGNUP=true`. Đổi mật khẩu đăng xuất mọi thiết bị khác; đã tắt `cookieCache`.
   - (Gói 7, 2027-01-02) Số dư được phép âm khi ghi chi tiêu, có cảnh báo trên form và trong tin bot. Đổi tiền tệ chỉ đổi ký hiệu. Lãi tiết kiệm dồn theo ngày, dừng ở ngày đáo hạn, không đổi tài sản ròng. Tài sản không có giá vốn thì không có lãi/lỗ.
   - (Gói 7) Xóa tài sản: người dùng chọn giữ hay xóa phần của nó trong lịch sử; phần giữ lại nằm ở bảng của migration `0008`.
 - **Còn chờ người dùng:** đổi mật khẩu Postgres từng bị lộ.

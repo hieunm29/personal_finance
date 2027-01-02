@@ -6,8 +6,10 @@ import { db } from './db'
 import { user as userTable } from './db/schema'
 import { seedUserData } from './services/seedService'
 
-// Production chỉ cho tài khoản đầu tiên đăng ký, trừ khi ALLOW_SIGNUP=true.
-const signUpLimited = process.env.NODE_ENV === 'production' && process.env.ALLOW_SIGNUP !== 'true'
+// Production, hoặc dev đang mở ra internet qua tunnel (PUBLIC_BASE_URL là https), chỉ cho tài khoản
+// đầu tiên đăng ký, trừ khi ALLOW_SIGNUP=true.
+const isPublic = /^https:/i.test(process.env.PUBLIC_BASE_URL ?? '')
+const signUpLimited = (process.env.NODE_ENV === 'production' || isPublic) && process.env.ALLOW_SIGNUP !== 'true'
 const firstUserId = () => db.select({ id: userTable.id }).from(userTable).orderBy(sql`rowid`).limit(1).get()?.id
 const signUpClosed = () =>
   new APIError('FORBIDDEN', {
